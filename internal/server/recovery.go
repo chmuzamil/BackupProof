@@ -192,8 +192,8 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src, err := s.store.Source(id)
-	if err != nil {
-		writeErr(w, 404, err)
+	if err != nil || !sees(r, src) {
+		writeErr(w, 404, errors.New("no such item"))
 		return
 	}
 	tests, err := s.store.RecoveryTests(id, recoveryTests)

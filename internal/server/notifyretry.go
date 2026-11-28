@@ -32,6 +32,7 @@ type storedEvent struct {
 	Key      string `json:"key,omitempty"`
 	Resolved bool   `json:"resolved,omitempty"`
 	Urgent   bool   `json:"urgent,omitempty"`
+	ClientID int64  `json:"clientId,omitempty"`
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -156,7 +157,7 @@ func (s *Server) remindOpenAlerts(now time.Time) {
 		ev := event{
 			Subject: "BackupProof: still not fixed: " + what,
 			Body:    fmt.Sprintf("%s\n\nOpen since %s.%s", a.Message, since.Local().Format("Jan 2, 15:04"), s.dashboardLine()),
-			Key:     alertKey(a.Kind, a.SourceID, a.AgentID), Urgent: true,
+			Key:     alertKey(a.Kind, a.SourceID, a.AgentID), Urgent: true, ClientID: s.clientOf(a.SourceID),
 		}
 		s.sendInBackground(ev)
 	}

@@ -155,6 +155,9 @@ type Source struct {
 	NextBackup       *time.Time `json:"nextBackup,omitempty"`
 	NextDrill        *time.Time `json:"nextDrill,omitempty"`
 	Created          string     `json:"created"`
+	// ClientID is the client the item belongs to (nil: none). Only
+	// handleSetClient (administrators) changes it; saving leaves it alone.
+	ClientID *int64 `json:"clientId,omitempty"`
 }
 
 type SourceSecret struct {
@@ -252,14 +255,14 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, src.Name, src.AgentID, src.VerifierID, src
 	return src.ID, err
 }
 
-const sourceCols = "id,name,agent_id,verifier_id,repo_id,spec,backup_cron,drill_cron,retention,proof_max_age_hours,enabled,next_backup,next_drill,created,copy_repo_id,rpo_target_hours,rto_target_minutes"
+const sourceCols = "id,name,agent_id,verifier_id,repo_id,spec,backup_cron,drill_cron,retention,proof_max_age_hours,enabled,next_backup,next_drill,created,copy_repo_id,rpo_target_hours,rto_target_minutes,client_id"
 
 func scanSource(row interface{ Scan(...any) error }) (*Source, error) {
 	var src Source
 	var spec, ret string
 	var verifier, copyRepo sql.NullInt64
 	var nb, nd sql.NullString
-	if err := row.Scan(&src.ID, &src.Name, &src.AgentID, &verifier, &src.RepoID, &spec, &src.BackupCron, &src.DrillCron, &ret, &src.ProofMaxAgeHours, &src.Enabled, &nb, &nd, &src.Created, &copyRepo, &src.RPOTargetHours, &src.RTOTargetMinutes); err != nil {
+	if err := row.Scan(&src.ID, &src.Name, &src.AgentID, &verifier, &src.RepoID, &spec, &src.BackupCron, &src.DrillCron, &ret, &src.ProofMaxAgeHours, &src.Enabled, &nb, &nd, &src.Created, &copyRepo, &src.RPOTargetHours, &src.RTOTargetMinutes, &src.ClientID); err != nil {
 		return nil, err
 	}
 	if verifier.Valid {

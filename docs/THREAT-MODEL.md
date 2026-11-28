@@ -34,6 +34,7 @@ back a signed statement of what it did.
 | **A compromised agent** | Everything that agent can: its own leases, so its items' storage passwords and data | Get another agent's jobs or secrets; sign proofs as another agent; make the dashboard trust a snapshot it planted in shared storage |
 | **A restored backup**, or the app started from it in an app test | Contain anything, including hostile files and code | Write outside the restore folder; reach the network or the server it's tested on; run with privileges |
 | **A dashboard account** | What its role allows (viewer, auditor, operator, admin) | More than its role; a viewer or auditor changing anything |
+| **An account limited to a client** | See that client's items, their jobs, proofs and alerts; an operator can also start their backups and restore tests | See or change anything else: other items, servers, storage, settings, accounts, the activity log or the shared ledger (`internal/server/clients.go`: a fixed list of routes, each filtered by client) |
 | **The dashboard itself**, compromised or dishonest | Rewrite its database, sign new checkpoints | Rewrite or fork its proof history without every witness refusing and `verify-log` failing for anyone who kept an earlier checkpoint; forge an agent's signature |
 | **A forged or altered release** | Be offered as a download | Pass the installer's signature check, or `verify-build.sh` |
 

@@ -207,6 +207,11 @@ function baseName(p) { const parts = String(p || '').replace(/[\\/]+$/, '').spli
 const role = () => (S.user && S.user.role) || '';
 const isAdmin = () => role() === 'admin';
 const canOperate = () => role() === 'admin' || role() === 'operator';
+// isClient: the account sees only one client's items (no servers, storage or settings).
+const isClient = () => !!(S.user && S.user.clientId);
+// canManage: set up and change items, not only run them.
+const canManage = () => canOperate() && !isClient();
+const CLIENT_NAV = ['dashboard', 'protected', 'proofs', 'alerts', 'settings'];
 
 // ------------------------------------------------------------------ icons
 // Simple stroke icons drawn with SVG DOM (no external assets, CSP-safe).
@@ -1014,7 +1019,7 @@ function renderShell() {
   };
   const navOpen = () => layout.classList.contains('nav-open');
   const menuBtn = h('button', { type: 'button', class: 'btn icon', 'aria-label': 'Open menu', 'aria-expanded': 'false', 'aria-controls': 'sidebar', onclick: () => setNav(!navOpen(), true) }, icon('menu'));
-  const nav = h('nav', { class: 'nav', id: 'nav', 'aria-label': 'Main' }, NAV.map(([k, l, ic]) =>
+  const nav = h('nav', { class: 'nav', id: 'nav', 'aria-label': 'Main' }, NAV.filter(([k]) => !isClient() || CLIENT_NAV.includes(k)).map(([k, l, ic]) =>
     h('a', { href: '#/' + k, 'data-k': k, onclick: () => { if (navOpen()) setNav(false, false); } }, h('span', { class: 'nav-l' }, icon(ic), h('span', null, l)),
       k === 'alerts' ? h('span', { class: 'count hidden', id: 'alert-count' }) : null)));
   const sidebar = h('aside', { class: 'sidebar', id: 'sidebar' }, nav);
@@ -1089,6 +1094,10 @@ function hashParts(hash = location.hash) {
 
 async function route(keepScroll) {
   if (!S.user) return;
+  if (isClient() && !/^\/(dashboard|protected|proofs|alerts|settings|keys|sources\/\d+)$/.test(hashParts().path)) {
+    location.replace('#/dashboard');
+    return;
+  }
   const main = document.getElementById('main');
   if (!main) return;
   stopTimers();
@@ -1224,7 +1233,7 @@ function runButtons(id, running, after, withCheck, isImport, name) {
   return h('div', { class: 'btns' },
     btn(backupWord, busy(() => runJob(id, 'backup', after, isImport), 'Starting…'), 'sm primary', al(backupWord)),
     btn('Test restore', busy(() => runJob(id, 'drill', after, isImport), 'Starting…'), 'sm', al('Test restore')),
-    withCheck ? btn('Check storage health', busy(() => runJob(id, 'check', after, isImport), 'Starting…'), 'sm', al('Check storage health')) : null);
+    withCheck && !isClient() ? btn('Check storage health', busy(() => runJob(id, 'check', after, isImport), 'Starting…'), 'sm', al('Check storage health')) : null);
 }
 
 function runningLine(j, isImport) {
@@ -1298,7 +1307,7 @@ function itemCard(s, days, removable) {
     h('div', { class: 'item-ico' }, icon(k.icon)),
     h('div', { class: 'item-main' },
       h('div', { class: 'item-title' }, h('a', { href: `#/sources/${src.id}` }, src.name), statusPill(s.status, s.reason)),
-      h('div', { class: 'item-sub' }, [k.label, s.agentName ? 'on ' + s.agentName : '', s.repoName ? 'stored in ' + s.repoName : '', src.enabled === false ? 'paused' : ''].filter(Boolean).join(' · ')),
+      h('div', { class: 'item-sub' }, [s.clientName && !isClient() ? s.clientName : '', k.label, s.agentName ? 'on ' + s.agentName : '', s.repoName ? 'stored in ' + s.repoName : '', src.enabled === false ? 'paused' : ''].filter(Boolean).join(' · ')),
       statusLine(s) ? h('p', { class: 'item-reason' }, statusLine(s)) : null,
       h('div', { class: 'item-facts' },
         h('span', null, h('span', { class: 'fact-l' }, isImp ? 'Last conversion ' : 'Last backup '), lb ? [timeEl(lb.created), lb.passed === false ? h('span', { class: 'fact-bad' }, ' (failed)') : ''] : h('span', { class: 'muted' }, 'not yet')),
@@ -1328,7 +1337,7 @@ function welcomeCard() {
     h('h2', { class: 'big' }, 'Let’s protect your first thing'),
     h('p', { class: 'muted' }, 'BackupProof backs up your files, websites and databases, then regularly tests that each backup really restores — so you know it works before you need it.'),
     h('ol', { class: 'welcome-steps' }, ['Choose what', 'Choose where', 'How often', 'Done'].map((l) => h('li', null, l))),
-    canOperate() ? h('div', { class: 'btns center' },
+    canManage() ? h('div', { class: 'btns center' },
       h('a', { class: 'btn primary lg', href: '#/protect' }, 'Protect something'),
       h('a', { class: 'btn lg stack', href: '#/import' }, 'Import old backups', h('span', { class: 'btn-sub' }, 'from S3, B2, a disk or another server')))
       : h('p', { class: 'hint' }, 'Ask an administrator to set up the first backup.'));
@@ -1341,7 +1350,7 @@ async function pageDashboard() {
   setAlertCount(alerts);
   every(15000, autoRefresh);
   const head = pageHead('Home', 'Everything you protect, and whether its backups are proven to restore.',
-    sources.length && canOperate() ? h('div', { class: 'btns' }, h('a', { class: 'btn primary', href: '#/protect' }, '+ Protect something')) : null);
+    sources.length && canManage() ? h('div', { class: 'btns' }, h('a', { class: 'btn primary', href: '#/protect' }, '+ Protect something')) : null);
   if (!sources.length) return h('div', null, head, welcomeCard());
 
   const total = c.sources ?? sources.length;
@@ -1380,7 +1389,7 @@ async function pageProtected() {
   const [d, proofs] = await Promise.all([api('/dashboard'), api('/proofs?limit=1000').catch(() => [])]);
   const sources = d.sources || [];
   every(15000, autoRefresh);
-  const actions = canOperate() ? h('div', { class: 'btns' },
+  const actions = canManage() ? h('div', { class: 'btns' },
     h('a', { class: 'btn', href: '#/import' }, 'Import old backups'),
     h('a', { class: 'btn primary', href: '#/protect' }, '+ Protect something')) : null;
   return h('div', null,
@@ -1605,6 +1614,22 @@ function downloadFacts(d) {
     h('dd', null, `about ${bytes(d.perTestBytes)} from ${d.provider}${month}`, notes[d.charges] ? h('span', { class: 'hint block' }, notes[d.charges]) : null)];
 }
 
+// clientPicker shows an item's client; administrators can change it here.
+function clientPicker(id, clientId, clientName) {
+  if (!isAdmin()) return clientName || 'none';
+  const box = h('span', null, clientName || 'none');
+  api('/clients').then((clients) => {
+    if (!clients || !clients.length) return;
+    const sel = select([['', 'No client'], ...clients.map((c) => [String(c.id), c.name])], clientId ? String(clientId) : '', { name: 'client', 'aria-label': 'Client', class: 'inline' });
+    sel.addEventListener('change', busy(async () => {
+      await put(`/sources/${id}/client`, { clientId: sel.value ? Number(sel.value) : null });
+      toast(sel.value ? `Now under ${sel.selectedOptions[0].textContent}` : 'No client now', 'ok');
+    }));
+    fill(box, sel);
+  }).catch(() => {});
+  return box;
+}
+
 // appTestOffer, on an item without an app test, turns on the built-in one
 // that fits it in one click, or says what's missing for it (administrators).
 function appTestOffer(id, reload) {
@@ -1633,7 +1658,7 @@ async function pageSource(id) {
   try {
     [st, jobs, proofs, repos, rec] = await Promise.all([
       api(`/sources/${id}`), api(`/jobs?${qs({ source: id, limit: 50 })}`), api(`/proofs?${qs({ source: id, limit: 100 })}`),
-      api('/repositories').catch(() => []), api(`/sources/${id}/recovery`).catch(() => null),
+      isClient() ? [] : api('/repositories').catch(() => []), api(`/sources/${id}/recovery`).catch(() => null),
     ]);
   } catch (e) {
     if (e.status !== 404) throw e;
@@ -1654,7 +1679,7 @@ async function pageSource(id) {
       backLink('#/protected', 'Protected'),
       h('h1', { class: 'with-ico', tabindex: '-1' }, icon(k.icon), h('span', null, src.name)),
       h('p', { class: 'muted lede' }, k.label)),
-    canOperate() ? h('div', { class: 'btns' },
+    canManage() ? h('div', { class: 'btns' },
       isAdmin() ? h('a', { class: 'btn primary', href: `#/sources/${id}/restore` }, 'Restore…') : null,
       h('a', { class: 'btn', href: `#/sources/${id}/edit` }, 'Edit (advanced)'),
       isAdmin() ? btn('Remove', busy(() => removeItem(id, src.name, () => { location.hash = '#/protected'; })), 'danger') : null) : null);
@@ -1677,6 +1702,7 @@ async function pageSource(id) {
       h('dt', null, 'Server'), h('dd', null, st.agentName || '—'),
       h('dt', null, 'Stored in'), h('dd', null, st.repoName || '—'),
       h('dt', null, 'Restore tests run on'), h('dd', null, st.verifierName ? `${st.verifierName} (a different server)` : 'the same server'),
+      isClient() ? null : [h('dt', null, 'Client'), h('dd', null, clientPicker(id, src.clientId, st.clientName))],
       src.enabled === false ? [h('dt', null, 'Schedule'), h('dd', null, 'Paused — nothing runs automatically')] : null),
     h('div', { class: 'form-actions start' }, runButtons(id, st.running, after, true, isImp)));
   hero.setAttribute('aria-label', 'Status');
@@ -1805,7 +1831,7 @@ function proofRow(p, headers, withSource) {
     passPill(p.passed),
     rto != null ? durWords(rto) : '—',
     h('div', { class: 'btns' }, btn('View', busy(() => viewProof(p.id), 'Opening…'), 'sm', { 'aria-label': 'View ' + ctx }),
-      h('a', { class: 'btn sm', href: `/api/proofs/${p.id}/bundle`, download: `proof-${p.id}.json`, 'aria-label': 'Download ' + ctx }, 'Download')),
+      isClient() ? null : h('a', { class: 'btn sm', href: `/api/proofs/${p.id}/bundle`, download: `proof-${p.id}.json`, 'aria-label': 'Download ' + ctx }, 'Download')),
   ];
   if (withSource) cells.splice(1, 0, p.sourceId ? h('a', { href: `#/sources/${p.sourceId}` }, p.sourceName) : p.sourceName || '—');
   return tr(cells, headers);
@@ -1832,7 +1858,7 @@ async function viewProof(id) {
       h('dt', null, 'Ledger entry'), h('dd', null, p.ledgerSeq ? '#' + p.ledgerSeq : '—'),
       h('dt', null, 'Signatures'), h('dd', null, (env.signatures || []).map((s) => h('div', null, h('code', { class: 'break' }, s.keyid || '(no key id)'))))),
     h('pre', { class: 'log', tabindex: '0', 'aria-label': 'Proof contents' }, JSON.stringify(pred(p), null, 2)))),
-  [h('a', { class: 'btn primary', href: `/api/proofs/${p.id}/bundle`, download: `proof-${p.id}.json` }, 'Download proof file')]);
+  isClient() ? [] : [h('a', { class: 'btn primary', href: `/api/proofs/${p.id}/bundle`, download: `proof-${p.id}.json` }, 'Download proof file')]);
 }
 
 // ------------------------------------------------------- live progress
@@ -3963,7 +3989,7 @@ function isoDay(d) { return new Date(d.getTime() - d.getTimezoneOffset() * 60000
 async function pageProofs(m, params) {
   const LIMIT = 100;
   const from = Math.max(1, Number(params && params.get('from')) || 1);
-  const [proofs, ledger] = await Promise.all([api('/proofs?limit=100'), api(`/ledger?${qs({ from, limit: LIMIT })}`)]);
+  const [proofs, ledger] = await Promise.all([api('/proofs?limit=100'), isClient() ? [] : api(`/ledger?${qs({ from, limit: LIMIT })}`)]);
   const PH = ['When', 'Item', 'What', 'Result', 'Time to restore', ''];
 
   const verifyOut = h('div', { 'aria-live': 'polite' });
@@ -4001,10 +4027,10 @@ async function pageProofs(m, params) {
     h('section', { class: 'card' }, cardHead('Proof report for auditors'),
       h('p', { class: 'muted small' }, 'Everything that happened in a period — for auditors, insurers or compliance reviews.'),
       h('div', { class: 'row' }, field('From', fFrom), field('To', fTo)),
-      h('div', { class: 'btns' }, reportLink, packLink)),
+      h('div', { class: 'btns' }, reportLink, isClient() ? null : packLink)),
     h('section', { class: 'card' }, cardHead('Recent proofs'),
       (proofs || []).length ? table(PH, proofs.map((p) => proofRow(p, PH, true))) : empty('No proofs yet. They appear after the first backup.')),
-    h('section', { class: 'card' }, cardHead('Is the history intact?', btn('Check the history', verify, 'primary sm')),
+    isClient() ? null : h('section', { class: 'card' }, cardHead('Is the history intact?', btn('Check the history', verify, 'primary sm')),
       h('p', { class: 'muted small' }, 'Each record is chained to the one before it, so any change or deletion is detected.'),
       verifyOut,
       ledgerDetails(rows.length ? table(LH, rows.map((e) => tr([
@@ -4096,8 +4122,8 @@ async function pageSettings() {
   const parts = [pageHead('Settings')];
   if (isAdmin()) {
     const [notify, tsa, users, st] = await Promise.all([api('/settings/notify'), api('/settings/tsa'), api('/users'), api('/status', { noAuthRedirect: true })]);
-    const [tokens, dash, repos, tlog] = await Promise.all([api('/tokens').catch(() => []), api('/settings/dashboard-backup').catch(() => null), api('/repositories').catch(() => []), api('/settings/transparency').catch(() => null)]);
-    parts.push(serverCard(st || {}), dashboardBackupCard(dash || {}, repos || []), notifyCard(notify || {}), usersCard(users || []), tokensCard(tokens || []), tsaCard(tsa || { urls: [] }), tlog ? transparencyCard(tlog) : null);
+    const [tokens, dash, repos, tlog, clients] = await Promise.all([api('/tokens').catch(() => []), api('/settings/dashboard-backup').catch(() => null), api('/repositories').catch(() => []), api('/settings/transparency').catch(() => null), api('/clients').catch(() => [])]);
+    parts.push(serverCard(st || {}), dashboardBackupCard(dash || {}, repos || []), notifyCard(notify || {}), usersCard(users || [], clients || []), clientsCard(clients || []), tokensCard(tokens || []), tsaCard(tsa || { urls: [] }), tlog ? transparencyCard(tlog) : null);
   }
   parts.push(twoFactorCard(), passwordCard());
   return settingsGuard(h('div', null, parts));
@@ -4319,12 +4345,13 @@ function tsaCard(t) {
       h('div', { class: 'form-actions' }, btn('Save timestamp services', busy(async () => { await put('/settings/tsa', { urls: lines(ta.value) }); S.dirty = false; toast('Timestamp services saved', 'ok'); }, 'Saving…'), 'primary'))));
 }
 
-function usersCard(users) {
-  const H = ['Username', 'Can', 'Two-factor', 'Added', ''];
+function usersCard(users, clients) {
+  const H = ['Username', 'Can', 'Sees', 'Two-factor', 'Added', ''];
   const ROLE_WORDS = { admin: 'everything (administrator)', operator: 'set up and run backups', auditor: 'only view and download proofs' };
   const u = input({ name: 'new-username', code: true, autocomplete: 'off' });
   const p = input({ name: 'new-user-password', type: 'password', autocomplete: 'off', minlength: 10 });
   const r = select(Object.entries(ROLE_WORDS).reverse().map(([k, v]) => [k, v[0].toUpperCase() + v.slice(1)]), 'operator', { name: 'role' });
+  const cl = select([['', 'Every item'], ...clients.map((c) => [String(c.id), `Only ${c.name}’s items`])], '', { name: 'client' });
   const form = h('form', {
     novalidate: true,
     onsubmit: busy(async (e) => {
@@ -4332,14 +4359,16 @@ function usersCard(users) {
       clearErrors(form);
       if (!u.value.trim()) return fieldError(u, 'Enter a username.');
       if (p.value.length < 10) return fieldError(p, 'The password must be at least 10 characters.');
-      await post('/users', { username: u.value.trim(), password: p.value, role: r.value });
+      if (cl.value && r.value === 'admin') return fieldError(r, 'Someone who sees only one client’s items can’t be an administrator.');
+      await post('/users', { username: u.value.trim(), password: p.value, role: r.value, clientId: cl.value ? Number(cl.value) : null });
       S.dirty = false;
       toast('Person added', 'ok'); reload();
     }, 'Adding…'),
-  }, h('h3', null, 'Add a person'), h('div', { class: 'row' }, field('Username', u), field('Password', p, 'At least 10 characters.'), field('They can', r)),
+  }, h('h3', null, 'Add a person'), h('div', { class: 'row' }, field('Username', u), field('Password', p, 'At least 10 characters.'), field('They can', r),
+    clients.length ? field('They see', cl, 'Limit a client’s own people to their items: they don’t see servers, storage, settings or anyone else’s items.') : null),
   h('div', { class: 'form-actions' }, h('button', { type: 'submit', class: 'btn primary' }, 'Add person')));
   return card('People who can sign in',
-    table(H, users.map((x) => tr([h('span', { class: 'break' }, x.username), ROLE_WORDS[x.role] || x.role,
+    table(H, users.map((x) => tr([h('span', { class: 'break' }, x.username), ROLE_WORDS[x.role] || x.role, x.clientName ? `${x.clientName}’s items` : 'everything',
       x.twoFactor ? h('span', { class: 'pill ok' }, 'On') : h('span', { class: 'muted' }, 'Off'), timeEl(x.created),
       x.id === S.user.id ? h('span', { class: 'muted small' }, 'you') : h('div', { class: 'btns' },
         x.twoFactor ? btn('Reset two-factor', busy(async () => {
@@ -4350,6 +4379,50 @@ function usersCard(users) {
           if (!(await confirmDlg(`Remove “${x.username}”? They will no longer be able to sign in.`, 'Remove'))) return;
           await del(`/users/${x.id}`); toast('Removed', 'ok'); reload();
         }), 'sm danger', { 'aria-label': 'Remove ' + x.username }))], H))),
+    form);
+}
+
+// clientsCard manages clients: an item can belong to one, people can be
+// limited to one, and a client's alerts can also go to their own channels.
+function clientsCard(clients) {
+  const H = ['Client', 'Items', 'People', 'Their alerts go to', ''];
+  let editing = null;
+  const name = input({ name: 'client-name', autocomplete: 'off' });
+  const to = input({ name: 'client-email', autocomplete: 'off', placeholder: 'it@client.example…' });
+  const hook = input({ name: 'client-webhook', code: true, autocomplete: 'off', placeholder: 'https://hooks.slack.com/…' });
+  const teams = input({ name: 'client-teams', code: true, autocomplete: 'off' });
+  const ntfy = input({ name: 'client-ntfy', code: true, autocomplete: 'off', placeholder: 'https://ntfy.sh/client-backups…' });
+  const title = h('h3', null, 'Add a client');
+  const submit = h('button', { type: 'submit', class: 'btn primary' }, 'Add client');
+  const cancel = btn('Cancel', () => { editing = null; form.reset(); title.textContent = 'Add a client'; submit.textContent = 'Add client'; cancel.classList.add('hidden'); }, 'hidden');
+  const form = h('form', {
+    novalidate: true,
+    onsubmit: busy(async (e) => {
+      e.preventDefault();
+      clearErrors(form);
+      if (!name.value.trim()) return fieldError(name, 'Enter the client’s name.');
+      const body = { name: name.value.trim(), notify: { to: to.value.trim(), webhookUrl: hook.value.trim(), teamsUrl: teams.value.trim(), ntfyUrl: ntfy.value.trim() } };
+      if (editing) await put(`/clients/${editing}`, body); else await post('/clients', body);
+      S.dirty = false;
+      toast(editing ? 'Client saved' : 'Client added', 'ok'); reload();
+    }, 'Saving…'),
+  }, title, h('div', { class: 'row' }, field('Name', name), field('Email alerts to', to, 'Comma-separated. Sent through the mail server set above.')),
+  h('div', { class: 'row' }, field('Slack, Discord or Mattermost webhook', hook), field('Microsoft Teams workflow address', teams), field('ntfy topic address', ntfy)),
+  h('div', { class: 'form-actions' }, cancel, submit));
+  const where = (n) => [n.to, n.webhookUrl && 'webhook', n.teamsUrl && 'Teams', n.ntfyUrl && 'ntfy'].filter(Boolean).join(', ') || h('span', { class: 'muted' }, 'only your own channels');
+  return card('Clients',
+    h('p', { class: 'muted small' }, 'For agencies: put items under a client, give the client’s people accounts that see only their items, and send them their own alerts. Alerts always reach your own channels too.'),
+    clients.length ? table(H, clients.map((c) => tr([h('span', { class: 'break' }, c.name), nf(c.items), nf(c.users), where(c.notify || {}),
+      h('div', { class: 'btns' },
+        btn('Edit', () => {
+          editing = c.id; const n = c.notify || {};
+          name.value = c.name; to.value = n.to || ''; hook.value = n.webhookUrl || ''; teams.value = n.teamsUrl || ''; ntfy.value = n.ntfyUrl || '';
+          title.textContent = `Edit ${c.name}`; submit.textContent = 'Save client'; cancel.classList.remove('hidden'); name.focus();
+        }, 'sm', { 'aria-label': 'Edit ' + c.name }),
+        btn('Remove', busy(async () => {
+          if (!(await confirmDlg(`Remove the client “${c.name}”?`, 'Remove'))) return;
+          await del(`/clients/${c.id}`); toast('Removed', 'ok'); reload();
+        }), 'sm danger', { 'aria-label': 'Remove ' + c.name }))], H))) : null,
     form);
 }
 

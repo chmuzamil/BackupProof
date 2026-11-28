@@ -86,6 +86,19 @@ type event struct {
 	Key      string // stable per problem, so PagerDuty can resolve what it opened
 	Resolved bool
 	Urgent   bool
+	// ClientID also sends it to that client's own channels (0: none).
+	ClientID int64
+}
+
+// clientOf is the client an item belongs to (0: none), for routing its alerts.
+func (s *Server) clientOf(sourceID *int64) int64 {
+	if sourceID == nil {
+		return 0
+	}
+	if src, err := s.store.Source(*sourceID); err == nil && src.ClientID != nil {
+		return *src.ClientID
+	}
+	return 0
 }
 
 func alertKey(kind string, sourceID, agentID *int64) string {
@@ -121,7 +134,7 @@ func (s *Server) alert(kind string, sourceID, agentID *int64, msg string) {
 		if what == "" {
 			what = kind
 		}
-		ev := event{Subject: "BackupProof: " + what, Body: msg + s.dashboardLine(), Key: alertKey(kind, sourceID, agentID), Urgent: true}
+		ev := event{Subject: "BackupProof: " + what, Body: msg + s.dashboardLine(), Key: alertKey(kind, sourceID, agentID), Urgent: true, ClientID: s.clientOf(sourceID)}
 		s.sendInBackground(ev)
 	}
 }
@@ -146,7 +159,7 @@ func (s *Server) resolve(kind string, sourceID, agentID *int64) {
 		if name != "" {
 			msg = name + ": " + what + " — fixed, everything is working again."
 		}
-		ev := event{Subject: "BackupProof resolved: " + what, Body: msg, Key: alertKey(kind, sourceID, agentID), Resolved: true}
+		ev := event{Subject: "BackupProof resolved: " + what, Body: msg, Key: alertKey(kind, sourceID, agentID), Resolved: true, ClientID: s.clientOf(sourceID)}
 		s.sendInBackground(ev)
 	}
 }
@@ -187,7 +200,19 @@ type channel struct {
 func (s *Server) deliver(ev event, only map[string]bool) map[string]string {
 	n := s.notifySettings()
 	failed := map[string]string{}
-	for _, c := range channels(n, ev) {
+	all := channels(n, ev)
+	if ev.ClientID != 0 {
+		if c, err := s.store.Client(ev.ClientID); err == nil {
+			// The client's own channels; email goes through the dashboard's mail server.
+			cn := NotifySettings{SMTPHost: n.SMTPHost, SMTPPort: n.SMTPPort, SMTPUser: n.SMTPUser, SMTPPass: n.SMTPPass, From: n.From,
+				To: c.Notify.To, WebhookURL: c.Notify.WebhookURL, TeamsURL: c.Notify.TeamsURL, NtfyURL: c.Notify.NtfyURL}
+			for _, ch := range channels(cn, ev) {
+				ch.name = "client " + c.Name + ": " + ch.name
+				all = append(all, ch)
+			}
+		}
+	}
+	for _, c := range all {
 		if !c.on || only != nil && !only[c.name] {
 			continue
 		}

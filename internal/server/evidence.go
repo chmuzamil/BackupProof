@@ -311,6 +311,12 @@ func (s *Server) handleEvidenceReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
+	if ids, err := s.visibleSourceIDs(r); err != nil {
+		writeErr(w, 500, err)
+		return
+	} else if ids != nil {
+		s.limitEvidence(pack, ids)
+	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	reportTmpl.Execute(w, pack)

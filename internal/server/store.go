@@ -22,7 +22,8 @@ const schema = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin','operator','auditor')), created TEXT NOT NULL,
-  totp_secret BLOB, totp_enabled INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0, recovery_codes TEXT);
+  totp_secret BLOB, totp_enabled INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0, recovery_codes TEXT,
+  client_id INTEGER);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   csrf TEXT NOT NULL, expires TEXT NOT NULL);
@@ -57,7 +58,8 @@ CREATE TABLE IF NOT EXISTS sources (
   spec TEXT NOT NULL, secret BLOB, backup_cron TEXT NOT NULL, drill_cron TEXT NOT NULL,
   retention TEXT NOT NULL DEFAULT '{}', proof_max_age_hours INTEGER NOT NULL DEFAULT 192,
   enabled INTEGER NOT NULL DEFAULT 1, next_backup TEXT, next_drill TEXT, created TEXT NOT NULL,
-  copy_repo_id INTEGER, rpo_target_hours INTEGER NOT NULL DEFAULT 0, rto_target_minutes INTEGER NOT NULL DEFAULT 0);
+  copy_repo_id INTEGER, rpo_target_hours INTEGER NOT NULL DEFAULT 0, rto_target_minutes INTEGER NOT NULL DEFAULT 0,
+  client_id INTEGER);
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
   agent_id INTEGER NOT NULL, state TEXT NOT NULL, trigger TEXT NOT NULL, lease_expires TEXT,
@@ -84,7 +86,16 @@ CREATE TABLE IF NOT EXISTS notify_outbox (
   id INTEGER PRIMARY KEY, event TEXT NOT NULL, channels TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0, next TEXT NOT NULL, first TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS clients (
+  id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, notify TEXT NOT NULL DEFAULT '{}', created TEXT NOT NULL);
 ` + tlogSchema
+
+// addedColumns are columns added after 0.9, for databases made before them.
+// Each is added when it's missing; older databases are refused (checkColumns).
+var addedColumns = []struct{ table, column, def string }{
+	{"users", "client_id", "INTEGER"},
+	{"sources", "client_id", "INTEGER"},
+}
 
 type Store struct {
 	db *sql.DB
@@ -104,6 +115,19 @@ func OpenStore(dataDir string, secret []byte) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("setting up the database: %w", err)
+	}
+	for _, c := range addedColumns {
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM pragma_table_info(?) WHERE name=?", c.table, c.column).Scan(&n); err != nil {
+			db.Close()
+			return nil, err
+		}
+		if n == 0 {
+			if _, err := db.Exec("ALTER TABLE " + c.table + " ADD COLUMN " + c.column + " " + c.def); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("setting up the database: %w", err)
+			}
+		}
 	}
 	if err := checkColumns(db); err != nil {
 		db.Close()
@@ -333,6 +357,9 @@ type User struct {
 	Role      string `json:"role"`
 	Created   string `json:"created"`
 	TwoFactor bool   `json:"twoFactor"`
+	// ClientID limits the account to one client's items (nil: everything).
+	ClientID   *int64 `json:"clientId,omitempty"`
+	ClientName string `json:"clientName,omitempty"`
 	// ViaToken names the API token a request was made with ("" for a browser session).
 	ViaToken string `json:"viaToken,omitempty"`
 }
@@ -344,6 +371,15 @@ func (s *Store) UserCount() (int, error) {
 }
 
 func (s *Store) CreateUser(username, password, role string) (int64, error) {
+	return s.CreateClientUser(username, password, role, nil)
+}
+
+// CreateClientUser creates an account; with a client, it sees only that
+// client's items, and can't be an administrator.
+func (s *Store) CreateClientUser(username, password, role string, clientID *int64) (int64, error) {
+	if clientID != nil && role == "admin" {
+		return 0, errors.New("an account limited to one client can't be an administrator")
+	}
 	if len(password) < 10 {
 		return 0, errors.New("password must be at least 10 characters")
 	}
@@ -351,7 +387,7 @@ func (s *Store) CreateUser(username, password, role string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	res, err := s.db.Exec("INSERT INTO users(username,password_hash,role,created) VALUES(?,?,?,?)", username, h, role, now())
+	res, err := s.db.Exec("INSERT INTO users(username,password_hash,role,created,client_id) VALUES(?,?,?,?,?)", username, h, role, now(), clientID)
 	if err != nil {
 		return 0, err
 	}
@@ -361,7 +397,7 @@ func (s *Store) CreateUser(username, password, role string) (int64, error) {
 func (s *Store) Authenticate(username, password string) (*User, error) {
 	var u User
 	var h string
-	err := s.db.QueryRow("SELECT id,username,role,created,totp_enabled,password_hash FROM users WHERE username=?", username).Scan(&u.ID, &u.Username, &u.Role, &u.Created, &u.TwoFactor, &h)
+	err := s.db.QueryRow("SELECT u.id,u.username,u.role,u.created,u.totp_enabled,u.password_hash,u.client_id,COALESCE(c.name,'') FROM users u LEFT JOIN clients c ON c.id=u.client_id WHERE u.username=?", username).Scan(&u.ID, &u.Username, &u.Role, &u.Created, &u.TwoFactor, &h, &u.ClientID, &u.ClientName)
 	if err != nil {
 		bpcrypto.CheckPassword("$argon2id$v=19$m=65536,t=3,p=2$00$00", password) // equalize timing
 		return nil, errors.New("invalid username or password")
@@ -374,7 +410,7 @@ func (s *Store) Authenticate(username, password string) (*User, error) {
 
 func (s *Store) UserByID(id int64) (*User, error) {
 	var u User
-	err := s.db.QueryRow("SELECT id,username,role,created,totp_enabled FROM users WHERE id=?", id).Scan(&u.ID, &u.Username, &u.Role, &u.Created, &u.TwoFactor)
+	err := s.db.QueryRow("SELECT u.id,u.username,u.role,u.created,u.totp_enabled,u.client_id,COALESCE(c.name,'') FROM users u LEFT JOIN clients c ON c.id=u.client_id WHERE u.id=?", id).Scan(&u.ID, &u.Username, &u.Role, &u.Created, &u.TwoFactor, &u.ClientID, &u.ClientName)
 	if err != nil {
 		return nil, fmt.Errorf("user %d not found", id)
 	}
@@ -382,7 +418,7 @@ func (s *Store) UserByID(id int64) (*User, error) {
 }
 
 func (s *Store) Users() ([]User, error) {
-	rows, err := s.db.Query("SELECT id,username,role,created,totp_enabled FROM users ORDER BY id")
+	rows, err := s.db.Query("SELECT u.id,u.username,u.role,u.created,u.totp_enabled,u.client_id,COALESCE(c.name,'') FROM users u LEFT JOIN clients c ON c.id=u.client_id ORDER BY u.id")
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +426,7 @@ func (s *Store) Users() ([]User, error) {
 	var out []User
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Created, &u.TwoFactor); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Created, &u.TwoFactor, &u.ClientID, &u.ClientName); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -439,8 +475,11 @@ func (s *Store) CreateSession(userID int64, ttl time.Duration) (token, csrf stri
 func (s *Store) Session(token string) (*User, string, error) {
 	var u User
 	var csrf, exp string
-	err := s.db.QueryRow(`SELECT u.id,u.username,u.role,u.created,u.totp_enabled,s.csrf,s.expires FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?`,
-		bpcrypto.TokenHash(token)).Scan(&u.ID, &u.Username, &u.Role, &u.Created, &u.TwoFactor, &csrf, &exp)
+	var clientName sql.NullString
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.role,u.created,u.totp_enabled,u.client_id,c.name,s.csrf,s.expires FROM sessions s JOIN users u ON u.id=s.user_id
+  LEFT JOIN clients c ON c.id=u.client_id WHERE s.token_hash=?`,
+		bpcrypto.TokenHash(token)).Scan(&u.ID, &u.Username, &u.Role, &u.Created, &u.TwoFactor, &u.ClientID, &clientName, &csrf, &exp)
+	u.ClientName = clientName.String
 	if err != nil {
 		return nil, "", errors.New("not signed in")
 	}

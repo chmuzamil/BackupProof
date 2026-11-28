@@ -50,6 +50,10 @@ func (s *Server) auth(minRole string, h http.HandlerFunc) http.HandlerFunc {
 				writeErr(w, http.StatusForbidden, fmt.Errorf("this token's role (%s) can't do this; it needs %s", u.Role, minRole))
 				return
 			}
+			if u.ClientID != nil && !clientRoutes[r.Pattern] {
+				writeErr(w, http.StatusForbidden, errors.New("this account sees only its client's items"))
+				return
+			}
 			h(w, r.WithContext(context.WithValue(r.Context(), userKey, u)))
 			return
 		}
@@ -71,6 +75,10 @@ func (s *Server) auth(minRole string, h http.HandlerFunc) http.HandlerFunc {
 		}
 		if roleRank[u.Role] < roleRank[minRole] {
 			writeErr(w, http.StatusForbidden, fmt.Errorf("requires %s role", minRole))
+			return
+		}
+		if u.ClientID != nil && !clientRoutes[r.Pattern] {
+			writeErr(w, http.StatusForbidden, errors.New("this account sees only its client's items"))
 			return
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), userKey, u)))
@@ -167,6 +175,11 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/settings/dashboard-backup", s.auth("admin", s.handleSetDashboardBackup))
 	mux.HandleFunc("POST /api/settings/dashboard-backup/run", s.auth("admin", s.handleRunDashboardBackup))
 
+	mux.HandleFunc("GET /api/clients", s.auth("auditor", s.handleListClients))
+	mux.HandleFunc("POST /api/clients", s.auth("admin", s.handleSaveClient))
+	mux.HandleFunc("PUT /api/clients/{id}", s.auth("admin", s.handleSaveClient))
+	mux.HandleFunc("DELETE /api/clients/{id}", s.auth("admin", s.handleDeleteClient))
+	mux.HandleFunc("PUT /api/sources/{id}/client", s.auth("admin", s.handleSetClient))
 	mux.HandleFunc("GET /api/users", s.auth("admin", s.handleListUsers))
 	mux.HandleFunc("POST /api/users", s.auth("admin", s.handleCreateUser))
 	mux.HandleFunc("DELETE /api/users/{id}", s.auth("admin", s.handleDeleteUser))
@@ -258,6 +271,7 @@ type SourceStatus struct {
 	AgentName        string    `json:"agentName"`
 	VerifierName     string    `json:"verifierName,omitempty"`
 	RepoName         string    `json:"repoName"`
+	ClientName       string    `json:"clientName,omitempty"`
 	Status           string    `json:"status"`
 	Reason           string    `json:"reason"`
 	LastBackup       *ProofRow `json:"lastBackup"`
@@ -274,6 +288,11 @@ func (s *Server) sourceStatus(src Source, agents map[int64]string, repos map[int
 	st := SourceStatus{Source: src, AgentName: agents[src.AgentID], RepoName: repos[src.RepoID]}
 	if src.VerifierID != nil {
 		st.VerifierName = agents[*src.VerifierID]
+	}
+	if src.ClientID != nil {
+		if c, err := s.store.Client(*src.ClientID); err == nil {
+			st.ClientName = c.Name
+		}
 	}
 	st.LastBackup = s.store.LastProof(src.ID, "backup", false)
 	st.LastDrill = s.store.LastProof(src.ID, "drill", false)
@@ -348,7 +367,7 @@ func (s *Server) nameMaps() (map[int64]string, map[int64]string) {
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	sources, err := s.store.Sources()
+	sources, err := s.visibleSources(r)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -370,6 +389,9 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	agents, _ := s.store.Agents()
 	agents = s.markBuiltin(agents)
+	if clientScope(r) != nil {
+		agents = s.agentsFor(sources, agents)
+	}
 	for _, a := range agents {
 		if !a.Revoked {
 			counts["agentsTotal"]++
@@ -379,7 +401,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	alerts, _ := s.store.Alerts(true, 50)
-	writeJSON(w, 200, map[string]any{"sources": out, "agents": nonNil(agents), "alerts": nonNil(alerts), "counts": counts, "notices": nonNil(s.notices())})
+	notices := s.notices()
+	if clientScope(r) != nil {
+		alerts, notices = s.alertsFor(r, alerts), nil
+	}
+	writeJSON(w, 200, map[string]any{"sources": out, "agents": nonNil(agents), "alerts": nonNil(alerts), "counts": counts, "notices": nonNil(notices)})
 }
 
 func nonNil[T any](v []T) []T {
@@ -392,7 +418,7 @@ func nonNil[T any](v []T) []T {
 // --- sources ---------------------------------------------------------------
 
 func (s *Server) handleListSources(w http.ResponseWriter, r *http.Request) {
-	src, err := s.store.Sources()
+	src, err := s.visibleSources(r)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -407,8 +433,8 @@ func (s *Server) handleGetSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src, err := s.store.Source(id)
-	if err != nil {
-		writeErr(w, 404, err)
+	if err != nil || !sees(r, src) {
+		writeErr(w, 404, errors.New("no such item"))
 		return
 	}
 	a, rp := s.nameMaps()
@@ -553,8 +579,12 @@ func (s *Server) handleRunSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src, err := s.store.Source(id)
-	if err != nil {
-		writeErr(w, 404, err)
+	if err != nil || !sees(r, src) {
+		writeErr(w, 404, errors.New("no such item"))
+		return
+	}
+	if clientScope(r) != nil && req.Kind != "backup" && req.Kind != "drill" {
+		writeErr(w, http.StatusForbidden, errors.New("this account can start backups and restore tests"))
 		return
 	}
 	agent := src.AgentID
@@ -589,10 +619,31 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
+	ids, err := s.visibleSourceIDs(r)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	if ids != nil && sid != 0 && !ids[sid] {
+		writeJSON(w, 200, []Job{})
+		return
+	}
+	if ids != nil && sid == 0 {
+		limit = 500 // filtered below
+	}
 	jobs, err := s.store.Jobs(sid, limit)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
+	}
+	if ids != nil {
+		mine := []Job{}
+		for _, j := range jobs {
+			if ids[j.SourceID] {
+				mine = append(mine, j)
+			}
+		}
+		jobs = mine
 	}
 	writeJSON(w, 200, nonNil(jobs))
 }
@@ -607,6 +658,12 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 404, errors.New("job not found"))
 		return
+	}
+	if clientScope(r) != nil {
+		if src, err := s.store.Source(j.SourceID); err != nil || !sees(r, src) {
+			writeErr(w, 404, errors.New("job not found"))
+			return
+		}
 	}
 	writeJSON(w, 200, j)
 }
@@ -625,7 +682,16 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 			a = append(a, x)
 		}
 	}
-	writeJSON(w, 200, s.markBuiltin(a))
+	a = s.markBuiltin(a)
+	if clientScope(r) != nil {
+		srcs, err := s.visibleSources(r)
+		if err != nil {
+			writeErr(w, 500, err)
+			return
+		}
+		a = s.agentsFor(srcs, a)
+	}
+	writeJSON(w, 200, a)
 }
 
 func (s *Server) handleRemoveAgent(w http.ResponseWriter, r *http.Request) {
@@ -821,10 +887,31 @@ func (s *Server) handleListProofs(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
+	ids, err := s.visibleSourceIDs(r)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	if ids != nil && sid != 0 && !ids[sid] {
+		writeJSON(w, 200, []ProofRow{})
+		return
+	}
+	if ids != nil && sid == 0 {
+		limit = 1000 // filtered below
+	}
 	ps, err := s.store.Proofs(sid, limit)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
+	}
+	if ids != nil {
+		mine := ps[:0]
+		for _, p := range ps {
+			if p.SourceID != nil && ids[*p.SourceID] {
+				mine = append(mine, p)
+			}
+		}
+		ps = mine
 	}
 	writeJSON(w, 200, nonNil(ps))
 }
@@ -836,7 +923,7 @@ func (s *Server) handleGetProof(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := s.store.Proof(id)
-	if err != nil {
+	if err != nil || !s.seesProof(r, p) {
 		writeErr(w, 404, errors.New("proof not found"))
 		return
 	}
@@ -881,6 +968,9 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err)
 		return
+	}
+	if clientScope(r) != nil {
+		a = s.alertsFor(r, a)
 	}
 	writeJSON(w, 200, nonNil(a))
 }
@@ -1002,7 +1092,10 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Username, Password, Role string }
+	var req struct {
+		Username, Password, Role string
+		ClientID                 *int64 `json:"clientId"`
+	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, err)
 		return
@@ -1011,7 +1104,16 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errors.New("role must be admin, operator or auditor"))
 		return
 	}
-	id, err := s.store.CreateUser(strings.TrimSpace(req.Username), req.Password, req.Role)
+	if req.ClientID != nil && *req.ClientID == 0 {
+		req.ClientID = nil
+	}
+	if req.ClientID != nil {
+		if _, err := s.store.Client(*req.ClientID); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+	}
+	id, err := s.store.CreateClientUser(strings.TrimSpace(req.Username), req.Password, req.Role, req.ClientID)
 	if err != nil {
 		writeErr(w, 400, err)
 		return

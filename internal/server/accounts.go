@@ -290,9 +290,9 @@ func (s *Store) TokenUser(tok string) (*User, string, error) {
 	var id int64
 	var name, role string
 	var exp, used sql.NullString
-	err := s.db.QueryRow(`SELECT t.id,t.name,t.role,t.expires,t.last_used,u.id,u.username,u.role,u.created
+	err := s.db.QueryRow(`SELECT t.id,t.name,t.role,t.expires,t.last_used,u.id,u.username,u.role,u.created,u.client_id
 FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=?`, bpcrypto.TokenHash(tok)).
-		Scan(&id, &name, &role, &exp, &used, &u.ID, &u.Username, &u.Role, &u.Created)
+		Scan(&id, &name, &role, &exp, &used, &u.ID, &u.Username, &u.Role, &u.Created, &u.ClientID)
 	if err != nil {
 		return nil, "", errors.New("invalid API token")
 	}
