@@ -63,6 +63,16 @@ func (s *Server) notifyOrQueue(ev event) {
 	}
 }
 
+// sendInBackground delivers an alert without holding up the caller. Close
+// waits for these, so none is cut off half-recorded.
+func (s *Server) sendInBackground(ev event) {
+	s.sending.Add(1)
+	go func() {
+		defer s.sending.Done()
+		s.notifyOrQueue(ev)
+	}()
+}
+
 // retryNotifications resends what is due in the outbox.
 func (s *Server) retryNotifications(now time.Time) {
 	type row struct {
@@ -153,7 +163,7 @@ func (s *Server) remindOpenAlerts(now time.Time) {
 			Body:    fmt.Sprintf("%s\n\nOpen since %s.%s", a.Message, since.Local().Format("Jan 2, 15:04"), s.dashboardLine()),
 			Key:     alertKey(a.Kind, a.SourceID, a.AgentID), Urgent: true,
 		}
-		go s.notifyOrQueue(ev)
+		s.sendInBackground(ev)
 	}
 }
 

@@ -51,6 +51,8 @@ type Server struct {
 	store *Store
 	key   *proof.Key // signs ledger checkpoints
 	log   *log.Logger
+	// sending counts alerts being delivered in the background.
+	sending sync.WaitGroup
 
 	pollMu  sync.Mutex
 	waiters map[int64]chan struct{} // agent long-poll wake-ups
@@ -214,7 +216,16 @@ func (s *Server) publicURL() string {
 	return scheme + "://" + addr
 }
 
-func (s *Server) Close() error { return s.store.Close() }
+func (s *Server) Close() error {
+	// Alerts being sent finish first (each send has its own time limit).
+	done := make(chan struct{})
+	go func() { s.sending.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+	}
+	return s.store.Close()
+}
 
 // --- helpers -------------------------------------------------------------
 

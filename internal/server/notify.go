@@ -122,7 +122,7 @@ func (s *Server) alert(kind string, sourceID, agentID *int64, msg string) {
 			what = kind
 		}
 		ev := event{Subject: "BackupProof: " + what, Body: msg + s.dashboardLine(), Key: alertKey(kind, sourceID, agentID), Urgent: true}
-		go s.notifyOrQueue(ev)
+		s.sendInBackground(ev)
 	}
 }
 
@@ -147,7 +147,7 @@ func (s *Server) resolve(kind string, sourceID, agentID *int64) {
 			msg = name + ": " + what + " — fixed, everything is working again."
 		}
 		ev := event{Subject: "BackupProof resolved: " + what, Body: msg, Key: alertKey(kind, sourceID, agentID), Resolved: true}
-		go s.notifyOrQueue(ev)
+		s.sendInBackground(ev)
 	}
 }
 

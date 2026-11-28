@@ -8,6 +8,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/chmuzamil/backupproof/internal/engine"
 )
@@ -80,8 +82,7 @@ func addLocalImages(ctx context.Context, cs []dockerContainer, b *engine.Builder
 	}
 	var done []string
 	for _, ref := range uniq(refs) {
-		out, err := docker(ctx, "image", "inspect", "--format", "{{len .RepoDigests}}", ref)
-		if err != nil || strings.TrimSpace(string(out)) != "0" {
+		if pullable(ctx, ref) {
 			continue
 		}
 		log("saving image %s, which was built on this server", ref)
@@ -92,6 +93,43 @@ func addLocalImages(ctx context.Context, cs []dockerContainer, b *engine.Builder
 		done = append(done, ref)
 	}
 	return done
+}
+
+var pullableCache sync.Map // image IDs a registry has
+
+// pullable reports whether a new server could download the image ref from a
+// registry. With Docker's classic image store, an image built on the server
+// has no registry digest. With the containerd store (the default from Docker
+// 29) every image has one, so the registry is asked; if it can't be reached
+// or doesn't have the image, the image counts as built here and is saved.
+func pullable(ctx context.Context, ref string) bool {
+	out, err := docker(ctx, "image", "inspect", "--format", "{{.Id}} {{len .RepoDigests}}", ref)
+	if err != nil {
+		return true // not on this server: nothing to save
+	}
+	id, n, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	if n == "0" {
+		return false
+	}
+	if !containerdStore(ctx) {
+		return true
+	}
+	if v, ok := pullableCache.Load(id); ok {
+		return v.(bool)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, err = docker(cctx, "manifest", "inspect", ref)
+	if err != nil {
+		return false // asked again next time: the registry may have been down
+	}
+	pullableCache.Store(id, true)
+	return true
+}
+
+func containerdStore(ctx context.Context) bool {
+	out, err := docker(ctx, "info", "--format", "{{json .DriverStatus}}")
+	return err == nil && strings.Contains(string(out), "io.containerd.snapshotter")
 }
 
 // imageFileName is a file name for an image reference: "app-web:latest" →
