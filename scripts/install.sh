@@ -17,7 +17,7 @@
 # The download is checked against SHA256SUMS, and SHA256SUMS against its
 # minisign signature with the key below, using minisign or OpenSSL.
 #
-# Running it again upgrades BackupProof in place and keeps your data and the
+# Running it again installs the newest release in place and keeps your data and the
 # --listen and --public-url settings of the existing installation.
 set -eu
 

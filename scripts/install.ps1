@@ -5,7 +5,7 @@
 # To pass options, download the script first:
 #   & ([scriptblock]::Create((irm https://github.com/chmuzamil/BackupProof/releases/latest/download/install.ps1))) -Listen 0.0.0.0:8420
 #
-# Running it again upgrades BackupProof in place; your data is kept.
+# Running it again installs the newest release in place; your data is kept.
 param(
   [string]$Version = "latest",
   [string]$Listen = "0.0.0.0:8420",
