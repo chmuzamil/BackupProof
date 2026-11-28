@@ -184,38 +184,32 @@ func Check(ctx context.Context, r *repo.Repo, opts CheckOptions) (CheckResult, e
 	if err != nil {
 		return res, err
 	}
-	if r.Config().Version >= 2 {
-		// The index says which pack holds each blob; a pack that is gone
-		// takes its blobs with it. Packs no index lists are left over from
-		// backups that didn't finish, for prune to clear.
-		packs, err := r.Packs(ctx)
-		if err != nil {
-			return res, err
+	// The index says which pack holds each blob; a pack that is gone
+	// takes its blobs with it. Packs no index lists are left over from
+	// backups that didn't finish, for prune to clear.
+	packs, err := r.Packs(ctx)
+	if err != nil {
+		return res, err
+	}
+	indexed := map[bpcrypto.ID]bool{}
+	var zero bpcrypto.ID
+	for id, sb := range stored {
+		if sb.Pack == zero {
+			res.StoredBytes += sb.Size
+			continue
 		}
-		indexed := map[bpcrypto.ID]bool{}
-		var zero bpcrypto.ID
-		for id, sb := range stored {
-			if sb.Pack == zero {
-				res.StoredBytes += sb.Size
-				continue
-			}
-			indexed[sb.Pack] = true
-			if _, ok := packs[sb.Pack]; !ok {
-				delete(stored, id)
-			}
-		}
-		for id, o := range packs {
-			res.StoredBytes += o.Size
-			if !indexed[id] {
-				res.OrphanPacks++
-			}
-		}
-		res.Packs = len(packs)
-	} else {
-		for _, o := range stored {
-			res.StoredBytes += o.Size
+		indexed[sb.Pack] = true
+		if _, ok := packs[sb.Pack]; !ok {
+			delete(stored, id)
 		}
 	}
+	for id, o := range packs {
+		res.StoredBytes += o.Size
+		if !indexed[id] {
+			res.OrphanPacks++
+		}
+	}
+	res.Packs = len(packs)
 	res.StoredBlobs = len(stored)
 	for id := range refs {
 		if _, ok := stored[id]; !ok {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,7 +28,9 @@ import (
 
 // fakeStore is storage that misbehaves like a real cloud service can: slow
 // and out-of-order responses, 503s with Retry-After, dropped connections,
-// corrupted or missing chunks, and uploads that start failing.
+// corrupted or missing chunks, and uploads that start failing. Chunks are
+// addressed by their data key (repo.DataKey) wherever they are stored: a
+// read of a chunk from its pack counts as a read of that key (see learn).
 type fakeStore struct {
 	backend.Backend
 	latency func() time.Duration
@@ -36,7 +39,9 @@ type fakeStore struct {
 	busy         map[string]int // data key → 503s left
 	drops        map[string]int // data key → dropped connections left
 	corrupt      map[string]bool
-	putFailAfter int // data puts allowed before every later one fails
+	missing      map[string]bool
+	blobAt       map[string]string // "packs/<id>@<offset>" → data key
+	putFailAfter int               // data and pack uploads allowed before every later one fails
 	puts         int
 
 	now, max atomic.Int32
@@ -50,7 +55,27 @@ func newFakeStore(t *testing.T) *fakeStore {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fakeStore{Backend: local, busy: map[string]int{}, drops: map[string]int{}, corrupt: map[string]bool{}}
+	return &fakeStore{Backend: local, busy: map[string]int{}, drops: map[string]int{}, corrupt: map[string]bool{},
+		missing: map[string]bool{}, blobAt: map[string]string{}}
+}
+
+// learn reads the index, so reads of a chunk from its pack are known by the
+// chunk's data key.
+func (f *fakeStore) learn(t *testing.T, r *repo.Repo) {
+	t.Helper()
+	files, err := r.ReadIndexes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, file := range files {
+		for _, p := range file.Packs {
+			for _, b := range p.Blobs {
+				f.blobAt[fmt.Sprintf("%s@%d", repo.PackKey(p.ID), b.Off)] = repo.DataKey(b.ID)
+			}
+		}
+	}
 }
 
 func randDur(max time.Duration) time.Duration {
@@ -62,6 +87,24 @@ func (f *fakeStore) Get(ctx context.Context, key string) ([]byte, error) {
 	if !strings.HasPrefix(key, "data/") {
 		return f.Backend.Get(ctx, key)
 	}
+	return f.read(ctx, key, func() ([]byte, error) { return f.Backend.Get(ctx, key) })
+}
+
+func (f *fakeStore) GetRange(ctx context.Context, key string, off, n int64) ([]byte, error) {
+	if !strings.HasPrefix(key, "packs/") {
+		return f.Backend.GetRange(ctx, key, off, n)
+	}
+	at := fmt.Sprintf("%s@%d", key, off)
+	f.mu.Lock()
+	if k, ok := f.blobAt[at]; ok {
+		at = k
+	}
+	f.mu.Unlock()
+	return f.read(ctx, at, func() ([]byte, error) { return f.Backend.GetRange(ctx, key, off, n) })
+}
+
+// read is one chunk download, as the fake storage's faults say.
+func (f *fakeStore) read(ctx context.Context, key string, fetch func() ([]byte, error)) ([]byte, error) {
 	n := f.now.Add(1)
 	defer f.now.Add(-1)
 	for m := f.max.Load(); n > m && !f.max.CompareAndSwap(m, n); m = f.max.Load() {
@@ -77,6 +120,10 @@ func (f *fakeStore) Get(ctx context.Context, key string) ([]byte, error) {
 		}
 	}
 	f.mu.Lock()
+	if f.missing[key] {
+		f.mu.Unlock()
+		return nil, backend.ErrNotFound
+	}
 	if f.busy[key] > 0 {
 		f.busy[key]--
 		f.mu.Unlock()
@@ -89,7 +136,7 @@ func (f *fakeStore) Get(ctx context.Context, key string) ([]byte, error) {
 	}
 	bad := f.corrupt[key]
 	f.mu.Unlock()
-	data, err := f.Backend.Get(ctx, key)
+	data, err := fetch()
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +149,7 @@ func (f *fakeStore) Get(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (f *fakeStore) Put(ctx context.Context, key string, data []byte) error {
-	if strings.HasPrefix(key, "data/") {
+	if strings.HasPrefix(key, "data/") || strings.HasPrefix(key, "packs/") {
 		f.mu.Lock()
 		f.puts++
 		fail := f.putFailAfter > 0 && f.puts > f.putFailAfter
@@ -114,12 +161,22 @@ func (f *fakeStore) Put(ctx context.Context, key string, data []byte) error {
 	return f.Backend.Put(ctx, key, data)
 }
 
+// lose makes a chunk missing from storage.
+func (f *fakeStore) lose(key string) {
+	f.mu.Lock()
+	f.missing[key] = true
+	f.mu.Unlock()
+}
+
+// dataKeys lists the stored chunks by data key (after learn), in a fixed order.
 func (f *fakeStore) dataKeys(t *testing.T) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var keys []string
-	_ = f.List(context.Background(), "data/", func(o backend.ObjectInfo) error {
-		keys = append(keys, o.Key)
-		return nil
-	})
+	for _, k := range f.blobAt {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
 	return keys
 }
 
@@ -171,6 +228,9 @@ func testSnapshot(t *testing.T, r *repo.Repo) (*snapshot.Snapshot, map[string][]
 	if err != nil {
 		t.Fatal(err)
 	}
+	if fs, ok := r.Backend().(*fakeStore); ok {
+		fs.learn(t, r)
+	}
 	out := map[string][]byte{"dump.sql": stream}
 	for name, data := range files {
 		out["files/"+name] = data
@@ -187,7 +247,7 @@ func withSettings(s transfer.Settings) context.Context {
 func TestParallelRestoreMatchesSequential(t *testing.T) {
 	fastRetries(t)
 	fs := newFakeStore(t)
-	r, err := repo.InitVersion(context.Background(), fs, []byte("correct horse battery"), testParams, 1)
+	r, err := repo.Init(context.Background(), fs, []byte("correct horse battery"), testParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +304,7 @@ func TestParallelRestoreMatchesSequential(t *testing.T) {
 // and identical to reading one chunk at a time; repeated chunks are fetched once.
 func TestFetcherStreamOrderAndDedup(t *testing.T) {
 	fs := newFakeStore(t)
-	r, err := repo.InitVersion(context.Background(), fs, []byte("correct horse battery"), testParams, 1)
+	r, err := repo.Init(context.Background(), fs, []byte("correct horse battery"), testParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +364,7 @@ func TestRestoreFailsOnBadChunk(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			fastRetries(t)
 			fs := newFakeStore(t)
-			r, err := repo.InitVersion(context.Background(), fs, []byte("correct horse battery"), testParams, 1)
+			r, err := repo.Init(context.Background(), fs, []byte("correct horse battery"), testParams)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -320,7 +380,7 @@ func TestRestoreFailsOnBadChunk(t *testing.T) {
 			if mode == "corrupt" {
 				fs.corrupt[repo.DataKey(id)] = true
 			} else {
-				_ = fs.Delete(context.Background(), repo.DataKey(id))
+				fs.lose(repo.DataKey(id))
 			}
 			dir := t.TempDir()
 			_, err = Restore(withSettings(transfer.Settings{Concurrency: 8}), r, s, dir, RestoreOptions{})
@@ -348,7 +408,7 @@ func TestRestoreFailsOnBadChunk(t *testing.T) {
 // Stopping a restore part way leaves no goroutines behind.
 func TestCancelLeavesNoGoroutines(t *testing.T) {
 	fs := newFakeStore(t)
-	r, err := repo.InitVersion(context.Background(), fs, []byte("correct horse battery"), testParams, 1)
+	r, err := repo.Init(context.Background(), fs, []byte("correct horse battery"), testParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +433,7 @@ func TestCancelLeavesNoGoroutines(t *testing.T) {
 // The download speed limit holds for all workers together.
 func TestSpeedLimitIsGlobal(t *testing.T) {
 	fs := newFakeStore(t)
-	r0, err := repo.InitVersion(context.Background(), fs, []byte("correct horse battery"), testParams, 1)
+	r0, err := repo.Init(context.Background(), fs, []byte("correct horse battery"), testParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,17 +460,17 @@ func TestSpeedLimitIsGlobal(t *testing.T) {
 func TestFailedUploadWritesNoSnapshot(t *testing.T) {
 	fastRetries(t)
 	fs := newFakeStore(t)
-	r, err := repo.InitVersion(context.Background(), fs, []byte("correct horse battery"), testParams, 1)
+	r, err := repo.Init(context.Background(), fs, []byte("correct horse battery"), testParams)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs.putFailAfter = 10
+	fs.putFailAfter = 1 // the first pack is stored, the second isn't
 	ctx := withSettings(transfer.Settings{Concurrency: 8})
 	b, err := NewBuilder(ctx, r, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := make([]byte, 2<<20)
+	data := make([]byte, 40<<20)
 	rand.Read(data)
 	_, addErr := b.AddReader(ctx, "big.bin", 0o600, time.Now(), bytes.NewReader(data))
 	_, err = b.Commit(ctx, &snapshot.Snapshot{Source: snapshot.Source{Name: "t", Kind: "files"}})
@@ -427,7 +487,7 @@ func TestFailedUploadWritesNoSnapshot(t *testing.T) {
 // chunk, in parallel.
 func TestParallelBackupUploads(t *testing.T) {
 	fs := newFakeStore(t)
-	r, err := repo.InitVersion(context.Background(), fs, []byte("correct horse battery"), testParams, 1)
+	r, err := repo.Init(context.Background(), fs, []byte("correct horse battery"), testParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +509,7 @@ func BenchmarkRestoreLatency(b *testing.B) {
 	params := chunker.Params{Min: 2 << 20, Avg: 4 << 20, Max: 8 << 20}
 	local, _ := backend.NewLocal(filepath.Join(b.TempDir(), "repo"))
 	fs := &fakeStore{Backend: local, busy: map[string]int{}, drops: map[string]int{}, corrupt: map[string]bool{}}
-	r, err := repo.InitVersion(context.Background(), fs, []byte("correct horse battery"), params, 1)
+	r, err := repo.Init(context.Background(), fs, []byte("correct horse battery"), params)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -486,7 +546,7 @@ func TestCheckSeparatesUnreadableFromDamaged(t *testing.T) {
 	UnreadablePause = time.Millisecond
 	t.Cleanup(func() { UnreadablePause = oldPause })
 	fs := newFakeStore(t)
-	r, err := repo.InitVersion(context.Background(), fs, []byte("correct horse battery"), testParams, 1)
+	r, err := repo.Init(context.Background(), fs, []byte("correct horse battery"), testParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +625,7 @@ func TestRestoreWaitsForUnreadableChunk(t *testing.T) {
 	UnreadablePauses = []time.Duration{time.Millisecond, time.Millisecond}
 	t.Cleanup(func() { UnreadablePauses = oldPauses })
 	fs := newFakeStore(t)
-	r, err := repo.InitVersion(context.Background(), fs, []byte("correct horse battery"), testParams, 1)
+	r, err := repo.Init(context.Background(), fs, []byte("correct horse battery"), testParams)
 	if err != nil {
 		t.Fatal(err)
 	}

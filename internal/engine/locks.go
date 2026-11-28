@@ -81,28 +81,26 @@ func extendLocks(ctx context.Context, r *repo.Repo, refs map[bpcrypto.ID]struct{
 	for id := range refs {
 		needed[repo.DataKey(id)] = true
 	}
-	if r.Config().Version >= 2 {
-		files, err := r.ReadIndexes(ctx)
-		if err != nil {
-			return 0, err
-		}
-		var zero bpcrypto.ID
-		for _, f := range files {
-			for _, p := range f.Packs {
-				if p.ID == zero {
-					continue // loose blobs: their data keys are above
-				}
-				for _, b := range p.Blobs {
-					if _, ok := refs[b.ID]; ok {
-						needed[repo.PackKey(p.ID)] = true
-						break
-					}
+	files, err := r.ReadIndexes(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var zero bpcrypto.ID
+	for _, f := range files {
+		for _, p := range f.Packs {
+			if p.ID == zero {
+				continue // loose blobs: their data keys are above
+			}
+			for _, b := range p.Blobs {
+				if _, ok := refs[b.ID]; ok {
+					needed[repo.PackKey(p.ID)] = true
+					break
 				}
 			}
 		}
 	}
 	var keys []string
-	err := be.List(ctx, "", func(o backend.ObjectInfo) error {
+	err = be.List(ctx, "", func(o backend.ObjectInfo) error {
 		k := o.Key
 		switch {
 		case strings.HasPrefix(k, "locks/"):

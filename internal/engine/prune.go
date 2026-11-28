@@ -71,57 +71,5 @@ func Prune(ctx context.Context, r *repo.Repo, opts PruneOptions) (PruneResult, e
 			return res, err
 		}
 	}
-	if r.Config().Version >= 2 {
-		return pruneV2(ctx, r, opts, refs)
-	}
-	stored, err := storedBlobs(ctx, r)
-	if err != nil {
-		return res, err
-	}
-	marks, err := r.PruneMarks(ctx)
-	if err != nil {
-		return res, err
-	}
-	now := time.Now()
-	nextMarks := map[string]int64{}
-	cutoff := now.Add(-opts.Grace)
-	for id, info := range stored {
-		if _, ok := refs[id]; ok {
-			continue
-		}
-		if info.Modified.After(cutoff) {
-			res.KeptRecent++
-			continue
-		}
-		key := id.String()
-		marked, ok := marks[key]
-		if !ok {
-			marked = now.Unix()
-		}
-		if opts.MarkAge > 0 && now.Sub(time.Unix(marked, 0)) < opts.MarkAge {
-			nextMarks[key] = marked
-			res.Marked++
-			continue
-		}
-		if opts.DryRun {
-			res.Deleted++
-			res.DeletedBytes += info.Size
-			continue
-		}
-		if err := r.Backend().Delete(ctx, repo.DataKey(id)); err != nil {
-			// Object-locked blobs cannot be deleted until retention expires.
-			res.Locked++
-			nextMarks[key] = marked
-			continue
-		}
-		res.Deleted++
-		res.DeletedBytes += info.Size
-	}
-	if !opts.DryRun && (len(marks) > 0 || len(nextMarks) > 0) {
-		if err := r.SavePruneMarks(ctx, nextMarks); err != nil {
-			return res, err
-		}
-	}
-	opts.Log("prune: deleted %d blobs (%d bytes), %d waiting to be deleted, %d too recent, %d locked", res.Deleted, res.DeletedBytes, res.Marked, res.KeptRecent, res.Locked)
-	return res, nil
+	return pruneV2(ctx, r, opts, refs)
 }

@@ -1,7 +1,6 @@
 package repo
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -9,10 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/chmuzamil/backupproof/internal/backend"
 	bpcrypto "github.com/chmuzamil/backupproof/internal/crypto"
@@ -172,9 +169,6 @@ func (r *Repo) forget(blobs []PackEntry) {
 // uploaded since the last Flush. snapshot.Save calls it, so a snapshot is
 // only saved once everything it references is stored and indexed.
 func (r *Repo) Flush(ctx context.Context) error {
-	if r.cfg.Version < 2 {
-		return nil
-	}
 	r.packMu.Lock()
 	last := r.cur
 	r.cur = nil
@@ -330,8 +324,9 @@ func (r *Repo) ensureLocs(ctx context.Context) error {
 	return r.loadIndexV2(ctx)
 }
 
-// fetchV2 reads a sealed blob from its pack, or from its own object for a
-// blob that came from v1 storage or isn't in any index.
+// fetchV2 reads a sealed blob from its pack, or from its own object under
+// data/ for a blob stored before the storage moved to packs (0.4) or not in
+// any index.
 func (r *Repo) fetchV2(ctx context.Context, id bpcrypto.ID, reloaded bool) ([]byte, error) {
 	if err := r.ensureLocs(ctx); err != nil {
 		return nil, fmt.Errorf("reading the index: %w", err)
@@ -387,27 +382,13 @@ func (r *Repo) reloadLocs(ctx context.Context) {
 
 // StoredBlob is a blob the index knows about.
 type StoredBlob struct {
-	Pack bpcrypto.ID // zero for a v1 blob object
+	Pack bpcrypto.ID // zero for a blob stored as its own object under data/
 	Size int64
-	// Modified is when a v1 blob object was written (zero for packed blobs,
-	// whose packs carry the time).
-	Modified time.Time
 }
 
-// StoredBlobs lists the blobs in the storage: in v1 by listing every blob
-// object, in v2 from the index.
+// StoredBlobs lists the blobs in the storage, from the index.
 func (r *Repo) StoredBlobs(ctx context.Context) (map[bpcrypto.ID]StoredBlob, error) {
 	out := map[bpcrypto.ID]StoredBlob{}
-	if r.cfg.Version < 2 {
-		err := r.be.List(ctx, "data/", func(o backend.ObjectInfo) error {
-			name := o.Key[strings.LastIndex(o.Key, "/")+1:]
-			if id, err := bpcrypto.ParseID(name); err == nil {
-				out[id] = StoredBlob{Size: o.Size, Modified: o.Modified}
-			}
-			return nil
-		})
-		return out, err
-	}
 	files, err := r.ReadIndexes(ctx)
 	if err != nil {
 		return nil, err
@@ -474,131 +455,6 @@ func (r *Repo) TakeWritten(ctx context.Context) ([]PackRecord, error) {
 	done := r.done
 	r.done = nil
 	return done, nil
-}
-
-// Upgrade moves v1 storage to v2. Its blob objects stay where they are and
-// are listed once into index files; from then on backups write packs and
-// never list every blob again. Agents older than 0.4 can't use the storage
-// afterwards, so upgrade them first.
-//
-// It is safe to interrupt and to run again. Index files are written first and
-// the format version last, so until the very end the storage is still v1 and
-// v1 readers ignore the index files. A later run first checks index files an
-// interrupted run left behind: one that can't be read, or that lists a blob
-// deleted since (by a prune in between), is deleted, so the upgraded index
-// never claims a blob the storage doesn't have. Running it on v2 storage does
-// nothing.
-func (r *Repo) Upgrade(ctx context.Context, log func(string, ...any)) error {
-	if log == nil {
-		log = func(string, ...any) {}
-	}
-	if r.cfg.Version >= 2 {
-		log("the storage already uses format v%d", r.cfg.Version)
-		return nil
-	}
-	stored := map[bpcrypto.ID]int64{}
-	err := r.be.List(ctx, "data/", func(o backend.ObjectInfo) error {
-		name := o.Key[strings.LastIndex(o.Key, "/")+1:]
-		if id, err := bpcrypto.ParseID(name); err == nil {
-			stored[id] = o.Size
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("listing the existing blobs: %w", err)
-	}
-	if err := r.dropStaleIndexes(ctx, stored, log); err != nil {
-		return err
-	}
-	const perFile = 100000
-	var batch []PackEntry
-	files, blobs := 0, 0
-	flush := func() error {
-		if len(batch) == 0 {
-			return nil
-		}
-		if _, err := r.WriteIndex(ctx, IndexFile{Packs: []PackRecord{{Blobs: batch}}}); err != nil {
-			return err
-		}
-		files++
-		batch = nil
-		return nil
-	}
-	ids := make([]bpcrypto.ID, 0, len(stored))
-	for id := range stored {
-		ids = append(ids, id)
-	}
-	// Sorted, so a run over the same blobs writes the same index files
-	// (they are named by their content) instead of new copies.
-	sort.Slice(ids, func(i, j int) bool { return bytes.Compare(ids[i][:], ids[j][:]) < 0 })
-	for _, id := range ids {
-		batch = append(batch, PackEntry{ID: id, Len: stored[id]})
-		blobs++
-		if len(batch) >= perFile {
-			if err = flush(); err != nil {
-				break
-			}
-		}
-	}
-	if err == nil {
-		err = flush()
-	}
-	if err != nil {
-		return fmt.Errorf("indexing the existing blobs: %w", err)
-	}
-	log("indexed %d existing blobs in %d index files", blobs, files)
-	cfg := r.cfg
-	cfg.Version = 2
-	raw, _ := json.MarshalIndent(cfg, "", "  ")
-	// The config is written last: until then the storage is still v1 and
-	// the extra index files are ignored.
-	if err := r.put(ctx, "config", raw); err != nil {
-		return fmt.Errorf("writing the new format version: %w", err)
-	}
-	r.cfg = cfg
-	r.mu.Lock()
-	r.loaded, r.locsRead = false, false
-	r.index = map[bpcrypto.ID]struct{}{}
-	r.locs = map[bpcrypto.ID]blobLoc{}
-	r.mu.Unlock()
-	log("the storage now uses format v2")
-	return nil
-}
-
-// dropStaleIndexes deletes index files in v1 storage that an interrupted
-// upgrade left behind and that can't be trusted any more: unreadable (cut
-// off mid-write) or listing a blob that is no longer stored. v1 storage has
-// no other index files. One that is still right is kept: the run writes the
-// same file again (index files are named by their content).
-func (r *Repo) dropStaleIndexes(ctx context.Context, stored map[bpcrypto.ID]int64, log func(string, ...any)) error {
-	ids, err := r.ListIDs(ctx, "index")
-	if err != nil {
-		return fmt.Errorf("listing index files left by an earlier upgrade: %w", err)
-	}
-	dropped := 0
-	for _, id := range ids {
-		var f IndexFile
-		stale := r.readIndex(ctx, id, &f) != nil
-		for _, p := range f.Packs {
-			for _, b := range p.Blobs {
-				if size, ok := stored[b.ID]; p.ID != (bpcrypto.ID{}) || !ok || size != b.Len {
-					stale = true
-				}
-			}
-		}
-		if !stale {
-			continue
-		}
-		if err := r.be.Delete(ctx, "index/"+id.String()); err != nil && !errors.Is(err, backend.ErrNotFound) {
-			return fmt.Errorf("index file %s, left by an interrupted upgrade, lists blobs this storage no longer has and can't be deleted (%w); delete it, or wait for its object lock to end, then upgrade again", id.Short(), err)
-		}
-		r.cacheDrop(id)
-		dropped++
-	}
-	if len(ids) > 0 {
-		log("found %d index files from an interrupted upgrade: kept %d, deleted %d out of date", len(ids), len(ids)-dropped, dropped)
-	}
-	return nil
 }
 
 // --- local index cache -------------------------------------------------------

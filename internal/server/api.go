@@ -161,8 +161,6 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz/witnesses", s.handleWitnessHealth)
 	mux.HandleFunc("GET /api/settings/transparency", s.auth("auditor", s.handleGetTransparency))
 	mux.HandleFunc("PUT /api/settings/transparency", s.auth("admin", s.handlePutTransparency))
-	mux.HandleFunc("GET /api/repositories/{id}/format", s.auth("auditor", s.handleStorageFormat))
-	mux.HandleFunc("POST /api/repositories/{id}/upgrade", s.auth("admin", s.handleUpgradeStorage))
 	mux.HandleFunc("GET /api/settings/dashboard-backup", s.auth("admin", s.handleGetDashboardBackup))
 	mux.HandleFunc("PUT /api/settings/dashboard-backup", s.auth("admin", s.handleSetDashboardBackup))
 	mux.HandleFunc("POST /api/settings/dashboard-backup/run", s.auth("admin", s.handleRunDashboardBackup))
@@ -469,18 +467,6 @@ func (s *Server) handleSaveSource(w http.ResponseWriter, r *http.Request) {
 	if at := src.Spec.Drill.AppTest; at != nil && at.Template != "" && !discover.KnownTemplate(at.Template, at.TemplateVersion) {
 		writeErr(w, 400, errors.New("the app test names a template this dashboard doesn't have"))
 		return
-	}
-	// Agents older than 0.6 ignore followRedirects and would report the
-	// redirect as a failure of the app.
-	if at := src.Spec.Drill.AppTest; at != nil && at.FollowRedirects {
-		tester := src.AgentID
-		if src.VerifierID != nil {
-			tester = *src.VerifierID
-		}
-		if a, err := s.store.Agent(tester); err == nil && a.Version != "" && !agentAtLeast(a.Version, 0, 6) {
-			writeErr(w, 400, fmt.Errorf("the server %s runs the restore test and is older than 0.6, so it can't follow redirects: update it first, or turn off following redirects", a.Name))
-			return
-		}
 	}
 	// Secrets arriving in the spec are moved to the encrypted secret column.
 	sec := req.Secret

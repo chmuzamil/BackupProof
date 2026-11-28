@@ -257,13 +257,12 @@ func TestBackupResumesAfterFailedUpload(t *testing.T) {
 	fastRetries(t)
 	ctx := context.Background()
 	fs := newFakeStore(t)
-	// v1: the fake store fails blob uploads by object; pack_test.go covers v2.
-	r, err := repo.InitVersion(ctx, fs, []byte("correct horse battery"), testParams, 1)
+	r, err := repo.Init(ctx, fs, []byte("correct horse battery"), testParams)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := randomPayload(2 << 20)
-	fs.putFailAfter = 10
+	data := randomPayload(40 << 20)
+	fs.putFailAfter = 1 // the first pack is stored, the second isn't
 	b := mustBuilder(t, r)
 	_, addErr := b.AddStream(ctx, "big", bytes.NewReader(data))
 	if _, err := b.Commit(ctx, &snapshot.Snapshot{Source: snapshot.Source{Name: "big", Kind: "command"}}); err == nil && addErr == nil {

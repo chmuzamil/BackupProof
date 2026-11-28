@@ -36,14 +36,11 @@ import (
 
 const (
 	FormatName = "backupproof-repo"
-	// FormatVersion is the newest storage format this version reads and
-	// writes. v1 stores each blob as its own object; v2 packs blobs and keeps
-	// an index, so a backup doesn't have to list every blob (pack.go).
+	// FormatVersion is the storage format: blobs are packed and indexed, so
+	// a backup doesn't have to list every blob (pack.go).
 	FormatVersion = 2
-	// DefaultVersion is the format new storage gets.
-	DefaultVersion = 2
-	// blobVersion prefixes every sealed blob. It is the same in v1 and v2:
-	// a blob inside a pack is sealed exactly as a v1 blob object.
+	// blobVersion prefixes every sealed blob, inside a pack or (in storage
+	// made before 0.4) as an object of its own under data/.
 	blobVersion byte = 1
 )
 
@@ -63,10 +60,10 @@ type Repo struct {
 	enc    *zstd.Encoder
 	dec    *zstd.Decoder
 	mu     sync.Mutex
-	index  map[bpcrypto.ID]struct{} // v1: blobs a backup may reuse; v2: blobs claimed by this writer
+	index  map[bpcrypto.ID]struct{} // blobs claimed by this writer
 	loaded bool
 
-	// v2 (pack.go): where each blob is, kept compact for very large storage,
+	// pack.go: where each blob is, kept compact for very large storage,
 	// what a backup may not reuse, and packs written but not yet indexed.
 	locs      map[bpcrypto.ID]blobLoc
 	packIDs   []bpcrypto.ID // blobLoc.pack-1 indexes this
@@ -84,17 +81,8 @@ type Repo struct {
 
 var ErrNotARepo = errors.New("no BackupProof repository at this location (run init first)")
 
-// Init creates a new repository protected by password, in the default format.
+// Init creates a new repository protected by password.
 func Init(ctx context.Context, be backend.Backend, password []byte, params chunker.Params) (*Repo, error) {
-	return InitVersion(ctx, be, password, params, DefaultVersion)
-}
-
-// InitVersion creates a repository in a chosen format: 1 for storage that
-// agents older than 0.4 must still write to, 2 otherwise.
-func InitVersion(ctx context.Context, be backend.Backend, password []byte, params chunker.Params, version int) (*Repo, error) {
-	if version < 1 || version > FormatVersion {
-		return nil, fmt.Errorf("unknown storage format v%d", version)
-	}
 	if _, err := be.Get(ctx, "config"); err == nil {
 		return nil, errors.New("a repository already exists at this location")
 	}
@@ -105,7 +93,7 @@ func InitVersion(ctx context.Context, be backend.Backend, password []byte, param
 	if _, err := rand.Read(idb); err != nil {
 		return nil, err
 	}
-	cfg := Config{Format: FormatName, Version: version, ID: hex.EncodeToString(idb), Created: time.Now().UTC(), Chunker: params}
+	cfg := Config{Format: FormatName, Version: FormatVersion, ID: hex.EncodeToString(idb), Created: time.Now().UTC(), Chunker: params}
 	mk, err := bpcrypto.NewMasterKeys()
 	if err != nil {
 		return nil, err
@@ -160,6 +148,9 @@ func Open(ctx context.Context, be backend.Backend, password []byte) (*Repo, erro
 	}
 	if cfg.Version > FormatVersion {
 		return nil, fmt.Errorf("repository format v%d is newer than this binary supports (v%d)", cfg.Version, FormatVersion)
+	}
+	if cfg.Version < FormatVersion {
+		return nil, fmt.Errorf("this storage uses format v%d, from BackupProof 0.3 or earlier; upgrade it with BackupProof 0.8 (backupproof upgrade), then use it here", cfg.Version)
 	}
 	var slots []string
 	if err := be.List(ctx, "keys/", func(o backend.ObjectInfo) error {
@@ -253,41 +244,8 @@ func (r *Repo) open(kind string, id bpcrypto.ID, raw []byte) ([]byte, error) {
 	return nil, fmt.Errorf("%s %s: unknown compression %d", kind, id.Short(), inner[0])
 }
 
-// LoadIndex lists all data blobs so that dedup checks are in-memory.
-func (r *Repo) LoadIndex(ctx context.Context) error {
-	if r.cfg.Version >= 2 {
-		return r.loadIndexV2(ctx)
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.loaded {
-		return nil
-	}
-	err := r.be.List(ctx, "data/", func(o backend.ObjectInfo) error {
-		name := o.Key[strings.LastIndex(o.Key, "/")+1:]
-		if id, err := bpcrypto.ParseID(name); err == nil {
-			r.index[id] = struct{}{}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	// Blobs waiting to be deleted can't be reused: a prune may remove them
-	// while this backup runs. Backing up the same data uploads it again,
-	// which a later prune sees as recent.
-	marks, err := r.loadPruneMarks(ctx)
-	if err != nil {
-		return err
-	}
-	for id := range r.index {
-		if _, ok := marks[id.String()]; ok {
-			delete(r.index, id)
-		}
-	}
-	r.loaded = true
-	return nil
-}
+// LoadIndex reads the index so that dedup checks are in-memory.
+func (r *Repo) LoadIndex(ctx context.Context) error { return r.loadIndexV2(ctx) }
 
 // pruneMarksKey holds the blobs a prune found unused and will delete on a later run.
 const pruneMarksKey = "maintenance/prune-marks.json"
@@ -335,7 +293,7 @@ func (r *Repo) hasLocked(id bpcrypto.ID) bool {
 	if _, ok := r.index[id]; ok {
 		return true
 	}
-	if r.cfg.Version < 2 || !r.loaded {
+	if !r.loaded {
 		return false
 	}
 	loc, ok := r.locs[id]
@@ -363,11 +321,7 @@ func (r *Repo) PutBlobID(ctx context.Context, id bpcrypto.ID, plain []byte) (bpc
 	r.mu.Unlock()
 	sealed, err := r.seal("data", id, plain)
 	if err == nil {
-		if r.cfg.Version >= 2 {
-			err = r.addToPack(ctx, id, sealed)
-		} else {
-			err = r.put(ctx, DataKey(id), sealed)
-		}
+		err = r.addToPack(ctx, id, sealed)
 	}
 	if err != nil {
 		r.mu.Lock()
@@ -405,14 +359,7 @@ func (r *Repo) GetBlob(ctx context.Context, id bpcrypto.ID) ([]byte, error) {
 // FetchBlob downloads a blob without opening it, so downloading and
 // decrypting can run in separate stages.
 func (r *Repo) FetchBlob(ctx context.Context, id bpcrypto.ID) ([]byte, error) {
-	if r.cfg.Version >= 2 {
-		return r.fetchV2(ctx, id, false)
-	}
-	raw, err := r.get(ctx, DataKey(id))
-	if err != nil {
-		return nil, fmt.Errorf("blob %s: %w", id, err)
-	}
-	return raw, nil
+	return r.fetchV2(ctx, id, false)
 }
 
 // OpenBlob decrypts and verifies a blob from FetchBlob: the authentication

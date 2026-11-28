@@ -16,9 +16,7 @@ func fuzzRepo(f *testing.F) (*Repo, backend.Backend) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	// v1 stores each blob as its own object, which the fuzz targets read
-	// directly; a blob inside a pack is sealed exactly the same way.
-	r, err := InitVersion(context.Background(), be, []byte("fuzz password"), chunker.Params{Min: 4 << 10, Avg: 16 << 10, Max: 64 << 10}, 1)
+	r, err := Init(context.Background(), be, []byte("fuzz password"), chunker.Params{Min: 4 << 10, Avg: 16 << 10, Max: 64 << 10})
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -28,14 +26,17 @@ func fuzzRepo(f *testing.F) (*Repo, backend.Backend) {
 // Whatever storage hands back for a chunk, opening it never panics, and only
 // the exact bytes that were stored for that chunk are accepted.
 func FuzzOpenBlob(f *testing.F) {
-	r, be := fuzzRepo(f)
+	r, _ := fuzzRepo(f)
 	ctx := context.Background()
 	plain := bytes.Repeat([]byte("chunk data "), 200)
 	id, _, err := r.PutBlob(ctx, plain)
 	if err != nil {
 		f.Fatal(err)
 	}
-	stored, err := be.Get(ctx, DataKey(id))
+	if err := r.Flush(ctx); err != nil {
+		f.Fatal(err)
+	}
+	stored, err := r.FetchBlob(ctx, id)
 	if err != nil {
 		f.Fatal(err)
 	}

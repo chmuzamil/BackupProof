@@ -178,154 +178,55 @@ func TestV2MissingPack(t *testing.T) {
 	}
 }
 
-// Upgrading v1 storage keeps every old backup restorable without copying
-// anything, and new backups then write packs.
-func TestUpgradeV1ToV2(t *testing.T) {
+// Storage made before 0.4 and upgraded keeps its old chunks as objects of
+// their own under data/. They restore and check like packed ones, new
+// backups write packs and never list data/, and once no backup uses the old
+// chunks a prune deletes them. The fixture is v0.3.0 storage upgraded by 0.8.
+func TestUpgradedStorageKeepsOldChunks(t *testing.T) {
 	t.Setenv("BP_NO_CACHE", "1")
 	ctx := context.Background()
-	store, _ := newCountingStore(t)
-	r, err := repo.InitVersion(ctx, store, []byte(pw), testParams, 1)
+	store, dir := newCountingStore(t)
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "repo", "testdata", "compat", "v0.3.0-upgraded"))); err != nil {
+		t.Fatal(err)
+	}
+	const fixturePW = "compat-fixture-password"
+	r, err := repo.Open(ctx, store, []byte(fixturePW))
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldData := randomPayload(600 << 10)
-	old := commitPayload(t, mustBuilder(t, r), "x", oldData)
-	blobsBefore := countKeys(t, store, "data/")
+	if n := countKeys(t, store, "data/"); n == 0 {
+		t.Fatal("the fixture has no old chunks under data/")
+	}
+	old, err := snapshot.List(ctx, r)
+	if err != nil || len(old) == 0 {
+		t.Fatalf("old backups: %d, %v", len(old), err)
+	}
+	mustCheckClean(t, r)
 
-	if err := r.Upgrade(ctx, t.Logf); err != nil {
-		t.Fatal(err)
-	}
-	cfgBefore, _ := store.Get(ctx, "config")
-	if err := r.Upgrade(ctx, nil); err != nil {
-		t.Errorf("upgrading v2 storage again: %v", err)
-	}
-	if cfgAfter, _ := store.Get(ctx, "config"); !bytes.Equal(cfgBefore, cfgAfter) {
-		t.Error("upgrading v2 storage again changed it")
-	}
 	store.reset()
-	up, err := repo.Open(ctx, store, []byte(pw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if up.Config().Version != 2 {
-		t.Fatalf("still v%d after the upgrade", up.Config().Version)
-	}
-	mustRestore(t, up, old, oldData)
-	newData := append(append([]byte(nil), oldData...), randomPayload(300<<10)...)
-	s := commitPayload(t, mustBuilder(t, up), "x", newData)
+	data := randomPayload(400 << 10)
+	s := commitPayload(t, mustBuilder(t, r), "x", data)
 	if store.lists["data"] != 0 || store.puts["data"] != 0 {
-		t.Errorf("after upgrading, a backup listed data/ %d times and wrote %d blob objects", store.lists["data"], store.puts["data"])
+		t.Errorf("a backup listed data/ %d times and wrote %d chunk objects", store.lists["data"], store.puts["data"])
 	}
-	if s.Stats.NewChunks > 30 {
-		t.Errorf("%d new chunks: the old blobs weren't reused", s.Stats.NewChunks)
+	var ids []string
+	for _, o := range old {
+		ids = append(ids, o.ID.String())
 	}
-	if got := countKeys(t, store, "data/"); got != blobsBefore {
-		t.Errorf("the upgrade moved blob objects: %d before, %d after", blobsBefore, got)
-	}
-	mustRestore(t, up, s, newData)
-	mustCheckClean(t, up)
-
-	// Forgetting the old backup lets prune delete old blob objects it alone used.
-	if err := Forget(ctx, up, []string{old.ID.String()}); err != nil {
+	if err := Forget(ctx, r, ids); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Prune(ctx, up, PruneOptions{Grace: -time.Hour, MarkAge: -1}); err != nil {
+	if _, err := Prune(ctx, r, PruneOptions{Grace: -time.Hour, MarkAge: -1}); err != nil {
 		t.Fatal(err)
 	}
-	fresh, _ := repo.Open(ctx, store, []byte(pw))
-	mustRestore(t, fresh, s, newData)
+	if n := countKeys(t, store, "data/"); n != 0 {
+		t.Errorf("%d old chunks left after prune, none in use", n)
+	}
+	fresh, _ := repo.Open(ctx, store, []byte(fixturePW))
+	mustRestore(t, fresh, s, data)
 	if res := mustCheckClean(t, fresh); res.UnusedBlobs != 0 {
 		t.Errorf("%d unused blobs after prune", res.UnusedBlobs)
 	}
-}
-
-// An upgrade cut off before it finishes leaves the storage on v1 and usable,
-// and running it again finishes the job, even after a prune in between
-// deleted blobs the half-written index lists, and with an index file that was
-// cut off mid-write. The finished index never claims a blob that's gone, so
-// new backups upload it again instead of pointing at nothing.
-func TestUpgradeInterruptedAndRunAgain(t *testing.T) {
-	t.Setenv("BP_NO_CACHE", "1")
-	fastRetries(t)
-	ctx := context.Background()
-	store, dir := newCountingStore(t)
-	r, err := repo.InitVersion(ctx, store, []byte(pw), testParams, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	aData, bData := randomPayload(500<<10), randomPayload(500<<10)
-	a := commitPayload(t, mustBuilder(t, r), "a", aData)
-	b := commitPayload(t, mustBuilder(t, r), "b", bData)
-
-	// Interrupted after the index files, before the format version.
-	store.failPuts = "config"
-	if err := r.Upgrade(ctx, t.Logf); err == nil {
-		t.Fatal("the upgrade finished although the config couldn't be written")
-	}
-	store.failPuts = ""
-	if n := countKeys(t, store, "index/"); n == 0 {
-		t.Fatal("the interrupted upgrade wrote no index files; the test needs some")
-	}
-	still, err := repo.Open(ctx, store, []byte(pw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := still.Config().Version; v != 1 {
-		t.Fatalf("an interrupted upgrade left v%d", v)
-	}
-	mustRestore(t, still, a, aData)
-	mustRestore(t, still, b, bData)
-	mustCheckClean(t, still)
-
-	// Another interruption cut an index file off mid-write.
-	if err := os.WriteFile(filepath.Join(dir, "index", strings.Repeat("ab", 32)), []byte("cut off"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// While still v1, a prune deletes the blobs only backup a used, which
-	// the leftover index files still list.
-	if err := Forget(ctx, still, []string{a.ID.String()}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Prune(ctx, still, PruneOptions{Grace: -time.Hour, MarkAge: -1}); err != nil {
-		t.Fatal(err)
-	}
-
-	again, _ := repo.Open(ctx, store, []byte(pw))
-	if err := again.Upgrade(ctx, t.Logf); err != nil {
-		t.Fatalf("running the upgrade again: %v", err)
-	}
-	up, err := repo.Open(ctx, store, []byte(pw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := up.Config().Version; v != 2 {
-		t.Fatalf("v%d after running the upgrade again", v)
-	}
-	indexed, err := up.StoredBlobs(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	onDisk := map[string]bool{}
-	if err := store.List(ctx, "data/", func(o backend.ObjectInfo) error {
-		onDisk[o.Key[strings.LastIndex(o.Key, "/")+1:]] = true
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for id := range indexed {
-		if !onDisk[id.String()] {
-			t.Errorf("the index lists blob %s, which the prune deleted", id.Short())
-		}
-	}
-	if len(indexed) != len(onDisk) {
-		t.Errorf("%d blobs indexed, %d stored", len(indexed), len(onDisk))
-	}
-	mustRestore(t, up, b, bData)
-	// Backing up a's data again must upload what the prune deleted.
-	a2 := commitPayload(t, mustBuilder(t, up), "a", aData)
-	fresh, _ := repo.Open(ctx, store, []byte(pw))
-	mustRestore(t, fresh, a2, aData)
-	mustCheckClean(t, fresh)
 }
 
 // Prune deletes packs nothing needs, rewrites packs that are mostly unneeded,
