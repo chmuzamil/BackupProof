@@ -1,0 +1,26 @@
+{
+  "kind": "backup",
+  "snapshotId": "45fb7c037d33d91762b8a6d7eb8119fb756d834285cbfb9b589587ec3734ad79",
+  "source": "files",
+  "passed": true,
+  "envelope": {
+    "payloadType": "application/vnd.in-toto+json",
+    "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiYmFja3VwcHJvb2Y6NzUxZmI5ZDFiNTc5YWMwODc4YzBkNTMzNTZiNDQzYWEvc25hcHNob3QvNDVmYjdjMDM3ZDMzZDkxNzYyYjhhNmQ3ZWI4MTE5ZmI3NTZkODM0Mjg1Y2JmYjliNTg5NTg3ZWMzNzM0YWQ3OSIsImRpZ2VzdCI6eyJibGFrZTMiOiJkMzY4OWIyOTAwNjQyZDIzZWIyY2E2MjY4ODIwMDAxZjM2NGFkMGQzZjNkYzAwZDM0NDkyY2Y5NzkzZTE1ZDk5In19XSwicHJlZGljYXRlVHlwZSI6Imh0dHBzOi8vYmFja3VwcHJvb2YuZGV2L2F0dGVzdGF0aW9uL2JhY2t1cC92MSIsInByZWRpY2F0ZSI6eyJyZXBvSWQiOiI3NTFmYjlkMWI1NzlhYzA4NzhjMGQ1MzM1NmI0NDNhYSIsInNuYXBzaG90SWQiOiI0NWZiN2MwMzdkMzNkOTE3NjJiOGE2ZDdlYjgxMTlmYjc1NmQ4MzQyODVjYmZiOWI1ODk1ODdlYzM3MzRhZDc5Iiwic291cmNlIjoiZmlsZXMiLCJraW5kIjoiZmlsZXMiLCJob3N0IjoiY29tcGF0LWZpeHR1cmVzIiwidGltZSI6IjIwMjYtMTEtMjhUMTU6MDI6MTMuODMzOTcwNDM2WiIsImVudHJpZXMiOjcsImJ5dGVzIjo4NSwiZHVyYXRpb25NcyI6Mywic3RvcmFnZSI6eyJsb2NhdGlvbiI6Ii90bXAvdG1wLkhmeWNPSnB0R3UvcmVwby12MC43LjEifSwiZW5naW5lIjoiYmFja3VwcHJvb2YvMC43LjEifX0=",
+    "signatures": [
+      {
+        "keyid": "bp:a48f62abe4fc6c3a",
+        "sig": "z+6SR8AiChHo5Or22/qnsaq3F0KQNdr3EweXaAf3rmZF8yVLR0HQeoP0zY1h4znavSiGOKVonl/AF9EDgsE+DA=="
+      }
+    ]
+  },
+  "ledger": {
+    "seq": 3,
+    "time": "2026-11-28T15:02:13.839709375Z",
+    "kind": "backup",
+    "subject": "45fb7c037d33d91762b8a6d7eb8119fb756d834285cbfb9b589587ec3734ad79",
+    "envelopeDigest": "9eb25bb5d2225d400081d486e31b8c4e0eade3f6b1d1db04648cc754717ed4fe",
+    "prev": "0ea779ad46984c2c4cbb4f124a832839d7cb7f42231358d403c375c15472859a",
+    "hash": "f50b209f73f91fd194d90b57a1c8c49e2a006b5659e3c14e6d55eba8592b6cc4"
+  },
+  "created": "2026-11-28T15:02:13.8396749Z"
+}
