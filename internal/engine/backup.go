@@ -290,14 +290,14 @@ func (b *Builder) walk(ctx context.Context, abs string) error {
 				return nil
 			}
 			e := &snapshot.Entry{Path: mp, Type: snapshot.TypeSymlink, Link: filepath.ToSlash(target), MTime: info.ModTime().UnixNano()}
-			e.UID, e.GID = entryOwner(info)
+			b.entryMeta(e, p, info)
 			return b.add(e)
 		case info.IsDir():
 			if !b.seen[mp] {
 				b.stats.Dirs++
 			}
-			e := &snapshot.Entry{Path: mp, Type: snapshot.TypeDir, Mode: uint32(info.Mode().Perm()), MTime: info.ModTime().UnixNano()}
-			e.UID, e.GID = entryOwner(info)
+			e := &snapshot.Entry{Path: mp, Type: snapshot.TypeDir, MTime: info.ModTime().UnixNano()}
+			b.entryMeta(e, p, info)
 			return b.add(e)
 		case info.Mode().IsRegular():
 			return b.addFile(ctx, p, mp, info)
@@ -314,8 +314,7 @@ func (b *Builder) addFile(ctx context.Context, osPath, mp string, info fs.FileIn
 	if prev, ok := b.parent[mp]; ok && prev.Type == snapshot.TypeFile &&
 		prev.Size == info.Size() && prev.MTime == info.ModTime().UnixNano() {
 		e := *prev
-		e.Mode = uint32(info.Mode().Perm())
-		e.UID, e.GID = entryOwner(info)
+		b.entryMeta(&e, osPath, info)
 		b.stats.Unchanged++
 		b.stats.Chunks += len(e.Chunks)
 		return b.add(&e)
@@ -328,8 +327,8 @@ func (b *Builder) addFile(ctx context.Context, osPath, mp string, info fs.FileIn
 		return nil
 	}
 	defer f.Close()
-	e := &snapshot.Entry{Path: mp, Type: snapshot.TypeFile, Mode: uint32(info.Mode().Perm()), MTime: info.ModTime().UnixNano()}
-	e.UID, e.GID = entryOwner(info)
+	e := &snapshot.Entry{Path: mp, Type: snapshot.TypeFile, MTime: info.ModTime().UnixNano()}
+	b.entryMeta(e, osPath, info)
 	if err := b.chunkInto(ctx, f, e); err != nil {
 		return fmt.Errorf("%s: %w", osPath, err)
 	}
@@ -555,8 +554,8 @@ func (b *Builder) AddTree(ctx context.Context, osRoot, prefix string) error {
 			if !b.seen[mp] {
 				b.stats.Dirs++
 			}
-			e := &snapshot.Entry{Path: mp, Type: snapshot.TypeDir, Mode: uint32(info.Mode().Perm()), MTime: info.ModTime().UnixNano()}
-			e.UID, e.GID = entryOwner(info)
+			e := &snapshot.Entry{Path: mp, Type: snapshot.TypeDir, MTime: info.ModTime().UnixNano()}
+			b.entryMeta(e, p, info)
 			return b.add(e)
 		case info.Mode().IsRegular():
 			if err := b.addParents(mp); err != nil {
@@ -573,7 +572,7 @@ func (b *Builder) AddTree(ctx context.Context, osRoot, prefix string) error {
 				return nil
 			}
 			e := &snapshot.Entry{Path: mp, Type: snapshot.TypeSymlink, Link: filepath.ToSlash(target), MTime: info.ModTime().UnixNano()}
-			e.UID, e.GID = entryOwner(info)
+			b.entryMeta(e, p, info)
 			return b.add(e)
 		}
 		return nil

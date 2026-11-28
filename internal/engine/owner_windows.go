@@ -25,3 +25,5 @@ func pathExists(root *os.Root, name string) bool {
 func entryOwner(fs.FileInfo) (*int, *int) { return nil, nil }
 
 func restoreOwner(*os.Root, string, *snapshot.Entry) bool { return false }
+
+func ownerNames(*int, *int) (string, string) { return "", "" }

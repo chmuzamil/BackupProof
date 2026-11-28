@@ -3,9 +3,12 @@
 package engine
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
-
+	"os/user"
+	"strconv"
+	"sync"
 	"syscall"
 
 	"github.com/chmuzamil/backupproof/internal/snapshot"
@@ -57,10 +60,76 @@ func entryOwner(fi fs.FileInfo) (*int, *int) {
 	return &uid, &gid
 }
 
-// restoreOwner sets the owner recorded in the backup, when there is one.
+// restoreOwner sets the owner recorded in the backup, when there is one:
+// the account with the recorded name if this server has it (on a replacement
+// server, "www-data" may have another number), otherwise the recorded number.
 func restoreOwner(root *os.Root, name string, e *snapshot.Entry) bool {
 	if e.UID == nil || e.GID == nil {
 		return false
 	}
-	return root.Lchown(name, *e.UID, *e.GID) == nil
+	uid, gid := *e.UID, *e.GID
+	if e.User != "" {
+		if id, ok := idOf(e.User, false); ok {
+			uid = id
+		}
+	}
+	if e.Group != "" {
+		if id, ok := idOf(e.Group, true); ok {
+			gid = id
+		}
+	}
+	return root.Lchown(name, uid, gid) == nil
+}
+
+var (
+	nameCache sync.Map // "u:1000" or "g:1000" -> name ("" if none)
+	idCache   sync.Map // "u:www-data" or "g:www-data" -> id (-1 if none)
+)
+
+// ownerNames names a file's owner and group on this server.
+func ownerNames(uid, gid *int) (string, string) {
+	if uid == nil || gid == nil {
+		return "", ""
+	}
+	return nameOf(*uid, false), nameOf(*gid, true)
+}
+
+func nameOf(id int, group bool) string {
+	key := fmt.Sprintf("u:%d", id)
+	if group {
+		key = fmt.Sprintf("g:%d", id)
+	}
+	if v, ok := nameCache.Load(key); ok {
+		return v.(string)
+	}
+	name := ""
+	if group {
+		if g, err := user.LookupGroupId(strconv.Itoa(id)); err == nil {
+			name = g.Name
+		}
+	} else if u, err := user.LookupId(strconv.Itoa(id)); err == nil {
+		name = u.Username
+	}
+	nameCache.Store(key, name)
+	return name
+}
+
+func idOf(name string, group bool) (int, bool) {
+	key := "u:" + name
+	if group {
+		key = "g:" + name
+	}
+	if v, ok := idCache.Load(key); ok {
+		return v.(int), v.(int) >= 0
+	}
+	id := -1
+	if group {
+		if g, err := user.LookupGroup(name); err == nil {
+			id, _ = strconv.Atoi(g.Gid)
+		}
+	} else if u, err := user.Lookup(name); err == nil {
+		id, _ = strconv.Atoi(u.Uid)
+	}
+	idCache.Store(key, id)
+	return id, id >= 0
 }

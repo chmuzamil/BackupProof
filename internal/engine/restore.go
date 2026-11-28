@@ -165,12 +165,14 @@ func Restore(ctx context.Context, r *repo.Repo, s *snapshot.Snapshot, target str
 			if err != nil {
 				return res, fmt.Errorf("%s: %w", e.Path, err)
 			}
-			if !restoreOwner(d, ".", e) && !existed {
+			owned := restoreOwner(d, ".", e)
+			if !owned && !existed {
 				adoptParentOwner(parent, base)
 			}
 			if e.Mode != 0 && runtime.GOOS != "windows" {
-				d.Chmod(".", fs.FileMode(e.Mode).Perm())
+				d.Chmod(".", goMode(e.Mode, owned))
 			}
+			restoreXattrs(d, ".", e, owned)
 			dirs = append(dirs, dirTime{d, ".", e.MTime})
 			res.Dirs++
 		case snapshot.TypeSymlink:
@@ -213,9 +215,13 @@ func Restore(ctx context.Context, r *repo.Repo, s *snapshot.Snapshot, target str
 				continue
 			}
 			name := filepath.FromSlash(e.Path)
-			restoreOwner(root, name, e)
-			if e.Type == snapshot.TypeDir && e.Mode != 0 && runtime.GOOS != "windows" {
-				root.Chmod(name, fs.FileMode(e.Mode).Perm())
+			owned := restoreOwner(root, name, e)
+			if e.Type != snapshot.TypeSymlink && e.Mode != 0 && runtime.GOOS != "windows" {
+				// Again after the owner: changing it clears setuid and setgid.
+				root.Chmod(name, goMode(e.Mode, owned))
+			}
+			if e.Type != snapshot.TypeSymlink {
+				restoreXattrs(root, name, e, owned)
 			}
 		}
 	}
@@ -297,8 +303,9 @@ func restoreFile(ctx context.Context, pf *Fetcher, waited *atomic.Int64, root *o
 	if err := root.Rename(tmp, name); err != nil {
 		return err
 	}
+	owned := false
 	if original {
-		if !restoreOwner(root, name, e) {
+		if owned = restoreOwner(root, name, e); !owned {
 			if hadOwner {
 				_ = root.Lchown(name, uid, gid)
 			} else {
@@ -311,8 +318,9 @@ func restoreFile(ctx context.Context, pf *Fetcher, waited *atomic.Int64, root *o
 		}
 	}
 	if runtime.GOOS != "windows" && e.Mode != 0 {
-		root.Chmod(name, fs.FileMode(e.Mode))
+		root.Chmod(name, goMode(e.Mode, owned))
 	}
+	restoreXattrs(root, name, e, owned)
 	if e.MTime > 0 {
 		t := time.Unix(0, e.MTime)
 		root.Chtimes(name, t, t)

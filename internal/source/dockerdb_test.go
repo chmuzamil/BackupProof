@@ -128,8 +128,10 @@ func TestDockerAppDatabasesDumped(t *testing.T) {
 	if g := read(pg + "/globals.sql"); !strings.Contains(g, "CREATE ROLE shop") {
 		t.Errorf("globals.sql has no role shop:\n%s", g)
 	}
-	if d := read(my + "/app.sql"); !strings.Contains(d, "INSERT INTO `t` VALUES (7)") {
-		t.Errorf("app.sql has no data:\n%.500s", d)
+	// mariadb-dump 11 puts the values on the next line.
+	if d := read(my + "/app.sql"); !strings.Contains(d, "INSERT INTO `t` VALUES") || !strings.Contains(d, "(7)") {
+		i := strings.Index(d, "INSERT")
+		t.Errorf("app.sql has no data (first INSERT at %d):\n%.300s", i, d[max(i, 0):])
 	}
 	if u := read(my + "/users.sql"); !strings.Contains(u, "CREATE USER IF NOT EXISTS `shop`") || !strings.Contains(u, "GRANT") || strings.Contains(u, "`root`") {
 		t.Errorf("users.sql:\n%s", u)

@@ -39,6 +39,13 @@ type Entry struct {
 	// content root, like Mode and MTime.
 	UID *int `json:"u,omitempty"`
 	GID *int `json:"g,omitempty"`
+	// User and Group name the owner, so a restore on another server can find
+	// the same account there even if its number differs.
+	User  string `json:"un,omitempty"`
+	Group string `json:"gn,omitempty"`
+	// Xattrs are the file's extended attributes (ACLs, capabilities, user
+	// attributes), on Linux.
+	Xattrs map[string][]byte `json:"x,omitempty"`
 }
 
 type Stats struct {
