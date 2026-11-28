@@ -152,3 +152,32 @@ type FinishRequest struct {
 	Error  string `json:"error,omitempty"`
 	Result any    `json:"result,omitempty"`
 }
+
+// StandbyResponse is what an agent needs to keep backing up on its own while
+// the dashboard can't be reached: for each of its items, the backup settings
+// (a backup lease without a job) and the times its next backups are due.
+type StandbyResponse struct {
+	Items []StandbyItem `json:"items"`
+}
+
+type StandbyItem struct {
+	SourceID int64       `json:"sourceId"`
+	Runs     []time.Time `json:"runs"`
+	Lease    Lease       `json:"lease"`
+}
+
+// OfflineReport is a backup an agent ran while the dashboard was down, sent
+// once it's back: the log, the outcome and the signed proofs, which the
+// dashboard checks as it checks those of any job.
+type OfflineReport struct {
+	ID       string          `json:"id"` // random, so a report resent after a lost answer counts once
+	SourceID int64           `json:"sourceId"`
+	Due      time.Time       `json:"due"`
+	Started  time.Time       `json:"started"`
+	Finished time.Time       `json:"finished"`
+	OK       bool            `json:"ok"`
+	Error    string          `json:"error,omitempty"`
+	Result   any             `json:"result,omitempty"`
+	Log      string          `json:"log"`
+	Records  []AttestRequest `json:"records,omitempty"`
+}

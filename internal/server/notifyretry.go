@@ -246,7 +246,7 @@ func (s *Server) notices() []notice {
 	}
 	out = append(out, s.safetyNetNotices()...)
 	if n.HeartbeatURL == "" {
-		out = append(out, notice{Text: "Nothing checks that this dashboard is running. It starts every backup, so if it stops, all backups stop. Add a heartbeat address (healthchecks.io, Uptime Kuma) in Settings → Alerts so you hear about it.", Href: "#/settings"})
+		out = append(out, notice{Text: "Nothing checks that this dashboard is running. If it stops, servers keep backing up, but restore tests and alerts stop until it's back. Add a heartbeat address (healthchecks.io, Uptime Kuma) in Settings → Alerts so you hear about it.", Href: "#/settings"})
 	}
 	return out
 }

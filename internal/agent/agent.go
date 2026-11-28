@@ -286,6 +286,10 @@ type Agent struct {
 	key    *proof.Key
 	c      *client
 	docker bool
+	// jobs runs one job at a time: a leased one or one run while the
+	// dashboard is down.
+	jobs sync.Mutex
+	sb   standby
 }
 
 func New(dir string) (*Agent, error) {
@@ -321,6 +325,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.docker = dockerAvailable(ctx)
 	a.clearLeftovers()
 	go a.reportInventory(ctx)
+	go a.standbyLoop(ctx)
 	backoff := time.Second
 	for ctx.Err() == nil {
 		var lease protocol.Lease
@@ -343,6 +348,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			continue
 		}
 		backoff = time.Second
+		a.inTouch(ctx)
 		if code == http.StatusNoContent || lease.JobID == 0 {
 			continue
 		}
@@ -368,8 +374,12 @@ func (a *Agent) clearLeftovers() {
 func (a *Agent) PollOnce(ctx context.Context) (bool, error) {
 	var lease protocol.Lease
 	code, err := a.c.post(ctx, "/api/agent/poll", protocol.PollRequest{Version: engine.Version, Docker: a.docker}, &lease)
-	if err != nil || code == http.StatusNoContent || lease.JobID == 0 {
+	if err != nil {
 		return false, err
+	}
+	a.inTouch(ctx)
+	if code == http.StatusNoContent || lease.JobID == 0 {
+		return false, nil
 	}
 	a.execute(ctx, &lease)
 	return true, nil
@@ -381,6 +391,17 @@ type jobLog struct {
 	buf   strings.Builder
 	a     *Agent
 	jobID int64
+	// offline keeps the signed records of a job run while the dashboard is
+	// down, and all of its log, to report later.
+	offline *offlineLedger
+	all     strings.Builder
+}
+
+func (l *jobLog) ledger(lease *protocol.Lease) ops.Ledger {
+	if l.offline != nil {
+		return l.offline
+	}
+	return &remoteLedger{a: l.a, jobID: lease.JobID}
 }
 
 func (l *jobLog) Logf(format string, args ...any) {
@@ -390,6 +411,9 @@ func (l *jobLog) Logf(format string, args ...any) {
 	}
 	l.mu.Lock()
 	l.buf.WriteString(line)
+	if l.offline != nil {
+		l.all.WriteString(line)
+	}
 	l.mu.Unlock()
 }
 
@@ -422,6 +446,8 @@ func (r *remoteLedger) AppendRecord(ctx context.Context, rec *ops.Record) (proof
 }
 
 func (a *Agent) execute(parent context.Context, lease *protocol.Lease) {
+	a.jobs.Lock()
+	defer a.jobs.Unlock()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	jl := &jobLog{a: a, jobID: lease.JobID}
@@ -500,7 +526,7 @@ func (a *Agent) run(ctx context.Context, lease *protocol.Lease, jl *jobLog) (any
 	}
 	defer r.Close()
 	env := &ops.Env{
-		Repo: r, Signer: a.key, Ledger: &remoteLedger{a: a, jobID: lease.JobID}, TSAs: lease.TSAs, Log: jl.Logf,
+		Repo: r, Signer: a.key, Ledger: jl.ledger(lease), TSAs: lease.TSAs, Log: jl.Logf,
 		Storage: proof.StorageInfo{Location: be.Location(), ObjectLockMode: lease.Repository.ObjectLockMode, ObjectLockDays: lease.Repository.ObjectLockDays},
 	}
 	env.DenyPaths = a.deny

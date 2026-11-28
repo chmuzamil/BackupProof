@@ -209,6 +209,12 @@ within one storage, so two storages can't be compared.
 - A lease contains storage secrets in plaintext, protected by TLS. An agent
   that has been compromised receives them for every job it runs, and for
   restores an administrator sends to it.
+- So that backups go on while the dashboard is down (0.8), each agent holds
+  its own items' backup settings, storage passwords included, in memory
+  between jobs, refreshed every 10 minutes. They're never written to disk;
+  what a backup run on its own leaves on disk until it's reported is its log,
+  outcome and signed proofs. The dashboard checks those proofs as it checks
+  any job's, so an agent can't report a backup of an item that isn't its own.
 - An agent older than 0.5 has no sessions: its long-lived token alone
   authenticates it.
 - Session requests are bound to a time window, not a one-use challenge. A

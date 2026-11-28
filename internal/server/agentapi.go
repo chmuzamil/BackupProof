@@ -40,6 +40,8 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/agent/session", s.handleAgentSession)
 	mux.HandleFunc("POST /api/agent/identify", s.handleIdentify)
 	mux.HandleFunc("POST /api/agent/poll", s.agentAuth(s.handlePoll))
+	mux.HandleFunc("POST /api/agent/standby", s.agentAuth(s.handleStandby))
+	mux.HandleFunc("POST /api/agent/offline", s.agentAuth(s.handleOffline))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/log", s.agentAuth(s.handleJobLog))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/attest", s.agentAuth(s.handleAttest))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/finish", s.agentAuth(s.handleFinish))

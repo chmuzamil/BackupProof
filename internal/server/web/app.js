@@ -1703,7 +1703,7 @@ async function pageSource(id) {
 
   const logBox = h('div');
   const JH = ['What', 'Result', 'Started by', 'When', 'Took', ''];
-  const trig = (t) => (t || '').startsWith('manual:') ? 'you (' + t.slice(7) + ')' : t === 'first-backup' ? 'automatically after the first backup' : t === 'schedule' ? 'the schedule' : t || '—';
+  const trig = (t) => (t || '').startsWith('manual:') ? 'you (' + t.slice(7) + ')' : t === 'first-backup' ? 'automatically after the first backup' : t === 'schedule' ? 'the schedule' : (t || '').startsWith('offline:') ? 'the schedule, run by the server itself while the dashboard was down' : t || '—';
   const jobsCard = h('section', { class: 'card' }, cardHead('Activity'),
     (jobs || []).length ? table(JH, jobs.map((j) => tr([
       jobWord(j.kind, isImp), h('div', null, statePill(j.state), j.error ? h('div', { class: 'sub break' }, j.error) : null), trig(j.trigger), timeEl(j.created),
@@ -4298,7 +4298,7 @@ function notifyCard(resp) {
   channel('PagerDuty', on('pagerDutyKey'),
     field('Integration key', f.pagerDutyKey, 'Add an “Events API v2” integration to a service. Problems open an incident, which is resolved automatically when fixed.'), forget('pagerDutyKey')),
   channel('Heartbeat (recommended)', on('heartbeatUrl'),
-    field('Heartbeat address', f.heartbeatUrl, 'This dashboard starts every backup, so if it stops, all backups stop, and it can’t alert you about itself. It pings this address every minute while it runs; a service like healthchecks.io or Uptime Kuma tells you when the pings stop.')),
+    field('Heartbeat address', f.heartbeatUrl, 'If this dashboard stops, servers keep backing up on their own, but restore tests and alerts stop, and it can’t alert you about itself. It pings this address every minute while it runs; a service like healthchecks.io or Uptime Kuma tells you when the pings stop.')),
   h('h3', null, 'Weekly summary'),
   h('p', { class: 'muted small' }, 'One email a week: what was backed up and restore-tested, what failed, and anything that needs attention.'),
   weekly.el,
