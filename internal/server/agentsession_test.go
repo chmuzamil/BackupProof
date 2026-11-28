@@ -67,13 +67,11 @@ func TestAgentSessions(t *testing.T) {
 		return code, resp.Token
 	}
 
-	// An agent older than 0.5 never starts a session and keeps working.
-	_, oldTok, _ := enroll("old")
-	if code := poll(oldTok); code != 200 && code != 204 {
-		t.Fatalf("old agent: %d", code)
-	}
-
 	id, tok, key := enroll("new")
+	// The long-lived token alone is only for starting a session.
+	if code := poll(tok); code != 401 {
+		t.Errorf("the long-lived token worked without a session: %d", code)
+	}
 	other, _ := proof.GenerateKey("someone else")
 	if code, _ := startSession(id, tok, other.Private, time.Now()); code != 401 {
 		t.Errorf("a session signed with another key: %d", code)
@@ -91,9 +89,8 @@ func TestAgentSessions(t *testing.T) {
 	if code := poll(session); code != 200 && code != 204 {
 		t.Errorf("polling with the session: %d", code)
 	}
-	// From now on the long-lived token alone isn't enough.
 	if code := poll(tok); code != 401 {
-		t.Errorf("the long-lived token still works after the first session: %d", code)
+		t.Errorf("the long-lived token works after a session started: %d", code)
 	}
 	// A session can't start another one, or be used after it ends.
 	if code, _ := startSession(id, session, key.Private, time.Now()); code != 401 {

@@ -241,7 +241,7 @@ func (a *Agent) rebuildDocker(ctx context.Context, r *repo.Repo, s *snapshot.Sna
 		}
 	}
 	if !project && len(images) == 0 {
-		jl.Logf("this backup has no project folder or images (made before BackupProof 0.7), so only the data is put back")
+		jl.Logf("this backup has no project folder or images, so only the data is put back")
 		return nil
 	}
 	if project {

@@ -406,7 +406,7 @@ func planSteps(item *planItem, src Source, r Repository, snap string) {
 		item.NotCovered = append(item.NotCovered,
 			"Images pulled from a registry aren't saved: the new server downloads them again, so the registry and the image tags have to still be there.",
 			"Each database running in the app's containers is also saved as a dump under docker/databases/<container>/, with its users and roles. If a database's volume copy won't start, load its dump instead.",
-			"Backups made before BackupProof 0.7 hold only the Compose files (under docker/compose/) and container settings (under docker/containers/). Restore them to a folder, read them before using them (they may include an .env with passwords), then start the app yourself with docker compose up -d.")
+			"A backup without the project folder (it wasn't found on the server) holds only the Compose files (under docker/compose/) and container settings (under docker/containers/). Restore them to a folder, read them before using them (they may include an .env with passwords), then start the app yourself with docker compose up -d.")
 		item.Confirm = append(item.Confirm, "Open the app in a browser and do something that depends on its data.")
 	case "system":
 		item.UISteps = []string{open, "On the new server, restore it to a new folder such as /root/restored.",

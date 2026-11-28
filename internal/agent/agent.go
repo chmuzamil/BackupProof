@@ -62,15 +62,14 @@ type client struct {
 	token string // the long-lived token: only used to start a session
 	http  *http.Client
 
-	// A short-lived session (0.5 on): started by proving this agent holds its
-	// signing key, so the long-lived token alone isn't enough.
-	agentID    int64
-	key        *proof.Key
-	mu         sync.Mutex
-	session    string
-	expires    time.Time
-	noSessions bool             // the dashboard is older than 0.5
-	now        func() time.Time // the clock; nil is time.Now (tests change it)
+	// A short-lived session, started by proving this agent holds its signing
+	// key, so the long-lived token alone isn't enough.
+	agentID int64
+	key     *proof.Key
+	mu      sync.Mutex
+	session string
+	expires time.Time
+	now     func() time.Time // the clock; nil is time.Now (tests change it)
 }
 
 func (c *client) clock() time.Time {
@@ -85,12 +84,11 @@ func (c *client) clock() time.Time {
 // about to end. A session that ends early anyway is renewed on the 401.
 const renewBefore = 5 * time.Minute
 
-// authToken is the token to send: a live session, a new one, or the
-// long-lived token with a dashboard that has no sessions.
+// authToken is the token to send: a live session or a new one.
 func (c *client) authToken(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.key == nil || c.noSessions || c.token == "" {
+	if c.key == nil || c.token == "" {
 		return c.token, nil
 	}
 	if c.session != "" && c.expires.Sub(c.clock()) > renewBefore {
@@ -99,19 +97,11 @@ func (c *client) authToken(ctx context.Context) (string, error) {
 	at := c.clock().Unix()
 	req := protocol.SessionRequest{Time: at, Signature: ed25519.Sign(c.key.Private, sessionMessage(c.agentID, at))}
 	var resp protocol.SessionResponse
-	code, err := c.raw(ctx, "/api/agent/session", c.token, req, &resp)
-	switch {
-	case code == http.StatusNotFound || code == http.StatusMethodNotAllowed:
-		c.noSessions = true // an older dashboard
-		return c.token, nil
-	case err != nil:
+	if _, err := c.raw(ctx, "/api/agent/session", c.token, req, &resp); err != nil {
 		return "", err
 	}
-	c.session, c.expires = resp.Token, resp.Expires
-	if resp.ExpiresIn > 0 {
-		// Count from this machine's clock, not the dashboard's.
-		c.expires = c.clock().Add(time.Duration(resp.ExpiresIn) * time.Second)
-	}
+	// Counted from this machine's clock, not the dashboard's.
+	c.session, c.expires = resp.Token, c.clock().Add(time.Duration(resp.ExpiresIn)*time.Second)
 	return c.session, nil
 }
 
