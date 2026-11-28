@@ -231,11 +231,31 @@ func backupMongo(ctx context.Context, s Spec, b *engine.Builder, log engine.Logg
 		}
 		args = append(args, "--config="+cfg.Name())
 	}
+	// mongosh answers what needs no login: the version and whether the
+	// server is a replica set.
+	eval := func(expr string) (string, bool) {
+		var vargs []string
+		if s.URI != "" {
+			vargs = append(vargs, s.URI)
+		} else if s.Host != "" {
+			vargs = append(vargs, "--host", s.Host)
+			if s.Port != 0 {
+				vargs = append(vargs, "--port", strconv.Itoa(s.Port))
+			}
+		}
+		out, err := runOutput(toolCmd(ctx, s, nil, "mongosh", append(vargs, "--quiet", "--eval", expr)...))
+		return strings.TrimSpace(lastLineOf(out)), err == nil
+	}
+	oplog := false
 	if s.Database != "" {
 		args = append(args, "--db="+s.Database)
 	} else {
-		// Point-in-time consistency across the whole replica set.
-		args = append(args, "--oplog")
+		// Point-in-time consistency across the whole replica set. A server
+		// on its own has no oplog, and mongodump fails if asked for it.
+		set, ok := eval("db.hello().setName || ''")
+		if oplog = !ok || set != ""; oplog {
+			args = append(args, "--oplog")
+		}
 	}
 	name := s.Database
 	if name == "" {
@@ -246,23 +266,10 @@ func backupMongo(ctx context.Context, s Spec, b *engine.Builder, log engine.Logg
 	if err != nil {
 		return nil, err
 	}
-	meta := map[string]any{"database": s.Database, "dumpBytes": n, "oplog": s.Database == ""}
-	// The server's version picks the restore test's image; buildInfo needs
-	// no login.
-	var vargs []string
-	if s.URI != "" {
-		vargs = append(vargs, s.URI)
-	} else if s.Host != "" {
-		vargs = append(vargs, "--host", s.Host)
-		if s.Port != 0 {
-			vargs = append(vargs, "--port", strconv.Itoa(s.Port))
-		}
-	}
-	vargs = append(vargs, "--quiet", "--eval", "db.version()")
-	if out, err := runOutput(toolCmd(ctx, s, nil, "mongosh", vargs...)); err == nil {
-		if v := strings.TrimSpace(lastLineOf(out)); mongoVersionRe.MatchString(v) {
-			meta["serverVersion"] = v
-		}
+	meta := map[string]any{"database": s.Database, "dumpBytes": n, "oplog": oplog}
+	// The server's version picks the restore test's image.
+	if v, ok := eval("db.version()"); ok && mongoVersionRe.MatchString(v) {
+		meta["serverVersion"] = v
 	}
 	addServerImage(ctx, s, meta)
 	return meta, nil

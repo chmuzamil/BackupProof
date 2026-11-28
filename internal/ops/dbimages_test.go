@@ -32,7 +32,7 @@ func TestRestoreTestMatchesDatabaseImage(t *testing.T) {
 	}{
 		{"postgis", "postgis/postgis:16-3.4", "postgres", []string{"POSTGRES_PASSWORD=pw-for-test"},
 			[]string{"psql", "-h", "127.0.0.1", "-U", "postgres", "-Atc", "select 1"},
-			[][]string{{"psql", "-U", "postgres", "-c", "CREATE EXTENSION postgis; CREATE TABLE places(id int primary key, at geometry(Point,4326)); INSERT INTO places VALUES (1, ST_SetSRID(ST_MakePoint(74.3,31.5),4326)), (2, ST_SetSRID(ST_MakePoint(67.0,24.8),4326));"}},
+			[][]string{{"psql", "-U", "postgres", "-c", "CREATE EXTENSION IF NOT EXISTS postgis; CREATE TABLE places(id int primary key, at geometry(Point,4326)); INSERT INTO places VALUES (1, ST_SetSRID(ST_MakePoint(74.3,31.5),4326)), (2, ST_SetSRID(ST_MakePoint(67.0,24.8),4326));"}},
 			"postgis/postgis:16-3.4"},
 		{"pgvector", "pgvector/pgvector:pg17", "postgres", []string{"POSTGRES_PASSWORD=pw-for-test"},
 			[]string{"psql", "-h", "127.0.0.1", "-U", "postgres", "-Atc", "select 1"},
