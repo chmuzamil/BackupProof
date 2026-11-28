@@ -43,6 +43,9 @@ type DockerSpec struct {
 	// SkipDatabases turns off dumping the databases that run in the app's
 	// containers (PostgreSQL, MySQL, MariaDB, MongoDB), which is on by default.
 	SkipDatabases bool `json:"skipDatabases,omitempty"`
+	// SkipImages turns off saving images that were built on this server
+	// rather than pulled, which a new server can't download.
+	SkipImages bool `json:"skipImages,omitempty"`
 }
 
 // systemMounts are parts of the machine itself that containers often mount
@@ -347,6 +350,11 @@ func backupDocker(ctx context.Context, s Spec, b *engine.Builder, log engine.Log
 			return nil, err
 		}
 	}
+	projects := addProjectFolders(ctx, cs, b, log)
+	var images []string
+	if !d.SkipImages {
+		images = addLocalImages(ctx, cs, b, log)
+	}
 	for _, v := range vols {
 		if dir := volumeDir(ctx, v); dir != "" {
 			log("backing up volume %s", v)
@@ -403,7 +411,7 @@ func backupDocker(ctx context.Context, s Spec, b *engine.Builder, log engine.Log
 			mounts = append(mounts, m)
 		}
 	}
-	return map[string]any{"volumes": vols, "mounts": mounts, "containers": names, "project": project, "databases": dumped}, nil
+	return map[string]any{"volumes": vols, "mounts": mounts, "containers": names, "project": project, "databases": dumped, "projectFolders": projects, "images": images}, nil
 }
 
 // ContainersUsing lists running containers with a bind mount at, inside or

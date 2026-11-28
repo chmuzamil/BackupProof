@@ -142,11 +142,11 @@ func TestPlanSaysWhatIsUntestedAndUnsupported(t *testing.T) {
 	if it := findItem(t, p, "db"); it.Tested || !strings.Contains(strings.Join(it.UISteps, " "), "replacement server") || !strings.Contains(strings.Join(it.CLISteps, " "), "postgres/orders.dump") {
 		t.Errorf("database: %+v", it)
 	}
-	if it := findItem(t, p, "app"); !strings.Contains(strings.Join(it.NotCovered, " "), "doesn't recreate Compose files") {
+	if it := findItem(t, p, "app"); !strings.Contains(strings.Join(it.UISteps, " "), "Also set the app up") {
 		t.Errorf("docker: %+v", it)
 	}
 	text := p.markdown()
-	for _, want := range []string{"No backup has passed a restore test", "not Compose files",
+	for _, want := range []string{"No backup has passed a restore test", "Images pulled from a registry",
 		"choose it under On server", "If the dashboard is lost too", "backupproof proof list", "DNS and firewall", "You need to confirm"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("plan is missing %q", want)

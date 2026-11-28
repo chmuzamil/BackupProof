@@ -389,12 +389,13 @@ func planSteps(item *planItem, src Source, r Repository, snap string) {
 		}
 		item.Confirm = append(item.Confirm, "Connect the app to the restored database and check recent records are there.")
 	case "docker":
-		item.UISteps = []string{open, "Choose Put the app's data back. The containers using it stop, its volumes and mounted folders are replaced, and the containers start again."}
+		item.UISteps = []string{open, "Choose Put the app's data back. The containers using it stop, its volumes and mounted folders are replaced, and the containers start again.",
+			"On a new server, choose it under On server and tick Also set the app up: its project folder (Compose files, .env, Dockerfiles) goes back where it was and the images built on the old server are loaded. Then start the app with docker compose up -d in that folder, as the job log says."}
 		cli("")
 		item.NotCovered = append(item.NotCovered,
-			"Docker put-back restores volumes and mounted folders only. It doesn't recreate Compose files, images or containers, so on a new server they have to exist first.",
+			"Images pulled from a registry aren't saved: the new server downloads them again, so the registry and the image tags have to still be there.",
 			"Each database running in the app's containers is also saved as a dump under docker/databases/<container>/, with its users and roles. If a database's volume copy won't start, load its dump instead.",
-			"The Compose files are in the backup under docker/compose/ and container settings under docker/containers/. Restore them to a folder, read them before using them (they may include an .env with passwords, and a restored file can do anything Docker can), then start the app yourself with docker compose up -d.")
+			"Backups made before BackupProof 0.7 hold only the Compose files (under docker/compose/) and container settings (under docker/containers/). Restore them to a folder, read them before using them (they may include an .env with passwords), then start the app yourself with docker compose up -d.")
 		item.Confirm = append(item.Confirm, "Open the app in a browser and do something that depends on its data.")
 	case "command":
 		item.UISteps = []string{open, "Restore to a new folder: the backup is the command's saved output."}
@@ -430,7 +431,6 @@ var planAnotherServer = []string{
 }
 
 var planKnownGaps = []string{
-	"Docker put-back restores volumes and mounted folders, not Compose files.",
 	"Passing a restore test shows the data can be restored. Unless the item's app test is on and passed, it doesn't show the app works.",
 	"BackupProof doesn't configure DNS, firewalls, certificates or the operating system of a replacement server.",
 }

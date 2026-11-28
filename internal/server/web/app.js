@@ -1556,13 +1556,20 @@ async function pageRestore(id) {
   const origNote = h('div', { class: 'banner warn' }, isDocker
     ? 'Each volume’s contents are replaced with the backup, exactly as it was, and mounted folders are put back where they came from (files with the same names are replaced). The containers using them are stopped first and started again after. To get back part of a volume, restore to a new folder.'
     : 'Files with the same names are replaced with the backed-up versions. Other files are left alone. Owners and permissions are kept.');
+  // On a new server the app itself has to be set up too: its Compose files and the images built on the old one.
+  const rebuild = isDocker ? checkbox('Also set the app up: put back its project folder (Compose files, .env, Dockerfiles) and load the images built on the old server', false,
+    'For a new server. Then start it with docker compose up -d in that folder; the job log says where.') : null;
+  if (rebuild) {
+    agentSel.addEventListener('change', () => { rebuild.cb.checked = Number(agentSel.value) !== src.agentId; });
+    origNote.append(h('div', { class: 'mt' }, rebuild.el));
+  }
   const whereChoice = choices([
     isDocker ? { value: 'original', title: 'Put the app’s data back', desc: 'Replace the volumes and mounted folders on the chosen server with this backup. Volumes that aren’t there yet are created.' }
       : { value: 'original', title: 'Where it came from', desc: 'Put files back in their original place on the chosen server.' },
     { value: 'folder', title: 'A new folder', desc: 'Restore next to the original, to look at the files first.', badge: 'safest', badgeCls: 'ok' },
   ], { value: 'original', small: true, label: 'Where to restore', onPick: (v) => { where.v = v; folderBox.hidden = v !== 'folder'; origNote.hidden = v !== 'original'; } });
   const go = btn('Restore', busy(async () => {
-    const body = { snapshotId: R.snap, paths: [...R.picks], agentId: Number(agentSel.value) };
+    const body = { snapshotId: R.snap, paths: [...R.picks], agentId: Number(agentSel.value), rebuild: !!(rebuild && rebuild.cb.checked) };
     const onto = body.agentId !== src.agentId ? `On ${agentTitle(live.find((a) => a.id === body.agentId) || {})}: ` : '';
     if (where.v === 'folder') {
       if (!folder.value.trim()) return fieldError(folder, 'Enter the folder to restore into.');

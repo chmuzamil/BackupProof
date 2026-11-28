@@ -6,7 +6,7 @@ import (
 )
 
 func TestModeBits(t *testing.T) {
-	for _, m := range []fs.FileMode{0o755, 0o644 | fs.ModeSetuid, 0o2775 & 0o777 | fs.ModeSetgid, 0o777 | fs.ModeSticky, 0o4755&0o777 | fs.ModeSetuid | fs.ModeSetgid} {
+	for _, m := range []fs.FileMode{0o755, 0o644 | fs.ModeSetuid, 0o2775&0o777 | fs.ModeSetgid, 0o777 | fs.ModeSticky, 0o4755&0o777 | fs.ModeSetuid | fs.ModeSetgid} {
 		if got := goMode(unixMode(m), true); got != m {
 			t.Errorf("%v → %o → %v", m, unixMode(m), got)
 		}

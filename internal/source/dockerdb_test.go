@@ -137,3 +137,96 @@ func TestDockerAppDatabasesDumped(t *testing.T) {
 		t.Errorf("users.sql:\n%s", u)
 	}
 }
+
+// A Docker app's project folder is backed up without its data folders, and
+// an image built on the server is saved and loads again.
+func TestDockerProjectAndLocalImage(t *testing.T) {
+	needLinuxDocker(t)
+	ctx := context.Background()
+	id := fmt.Sprintf("bpimg%06d", rand.IntN(1e6))
+	home, _ := os.UserHomeDir()
+	proj, err := os.MkdirTemp(home, "bptest-project-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := id + ":local"
+	t.Cleanup(func() {
+		exec.Command("docker", "rm", "-f", id).Run()
+		exec.Command("docker", "rmi", "-f", image).Run()
+		os.RemoveAll(proj)
+	})
+	files := map[string]string{
+		"compose.yaml":            "services:\n  web:\n    build: .\n",
+		".env":                    "SECRET=from-env\n",
+		"secrets/db_password.txt": "s3cret\n",
+		"Dockerfile":              "FROM busybox:1.36\nLABEL made-by=backupproof-test\n",
+		"data/big.db":             "app data, mounted into the container",
+		"node_modules/x/index.js": "rebuilt, not configured",
+	}
+	for name, body := range files {
+		p := filepath.Join(proj, filepath.FromSlash(name))
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{
+		{"build", "-q", "-t", image, proj},
+		{"run", "-d", "--name", id, "--label", "com.docker.compose.project=" + id, "--label", "com.docker.compose.project.working_dir=" + proj,
+			"-v", filepath.Join(proj, "data") + ":/data", image, "sleep", "600"},
+	} {
+		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+			t.Fatalf("docker %v: %v\n%s", args, err, out)
+		}
+	}
+	dir := t.TempDir()
+	be, _ := backend.NewLocal(filepath.Join(dir, "repo"))
+	r, err := repo.Init(ctx, be, []byte("correct horse battery"), chunker.Params{Min: 4 << 10, Avg: 16 << 10, Max: 64 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := engine.NewBuilder(ctx, r, engine.Options{})
+	if _, err := Backup(ctx, Spec{Name: "app", Kind: "docker", Docker: &DockerSpec{Containers: []string{id}}}, b, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	if w := b.Warnings(); len(w) > 0 {
+		t.Fatalf("warnings: %v", w)
+	}
+	have := map[string]bool{}
+	for _, e := range b.Entries() {
+		have[e.Path] = true
+	}
+	pp := ProjectPrefix + filepath.ToSlash(proj) + "/"
+	for _, want := range []string{"compose.yaml", ".env", "secrets/db_password.txt", "Dockerfile"} {
+		if !have[pp+want] {
+			t.Errorf("%s isn't in the backup", want)
+		}
+	}
+	for _, not := range []string{"data/big.db", "node_modules/x/index.js"} {
+		if have[pp+not] {
+			t.Errorf("%s shouldn't be in the project folder copy", not)
+		}
+	}
+	tarPath := ImagePrefix + imageFileName(image)
+	if !have[tarPath] {
+		t.Fatalf("the local image wasn't saved (entries: %d)", len(have))
+	}
+	s, err := b.Commit(ctx, &snapshot.Snapshot{Source: snapshot.Source{Name: "app", Kind: "docker"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out")
+	if _, err := engine.Restore(ctx, r, s.Snapshot, out, engine.RestoreOptions{Include: []string{tarPath}}); err != nil {
+		t.Fatal(err)
+	}
+	exec.Command("docker", "rm", "-f", id).Run()
+	if o, err := exec.Command("docker", "rmi", "-f", image).CombinedOutput(); err != nil {
+		t.Fatalf("removing the image: %v %s", err, o)
+	}
+	if err := LoadImage(ctx, filepath.Join(out, filepath.FromSlash(tarPath))); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := exec.Command("docker", "image", "inspect", "--format", "{{index .Config.Labels \"made-by\"}}", image).Output(); err != nil || strings.TrimSpace(string(o)) != "backupproof-test" {
+		t.Fatalf("the loaded image: %q %v", o, err)
+	}
+}

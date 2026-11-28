@@ -111,6 +111,9 @@ type Restore struct {
 	DBContainer string `json:"dbContainer,omitempty"`
 	DBHost      string `json:"dbHost,omitempty"`
 	DBPort      int    `json:"dbPort,omitempty"`
+	// Rebuild also puts back a Docker app's project folder and loads its
+	// saved images, for setting the app up on a new server.
+	Rebuild bool `json:"rebuild,omitempty"`
 }
 
 type LogRequest struct {

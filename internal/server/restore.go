@@ -483,6 +483,9 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	req.DBTarget, req.DBReplace = "", false
 	req.DBContainer, req.DBHost, req.DBPort = "", "", 0
+	if req.Folder != "" || src.Spec.Kind != "docker" {
+		req.Rebuild = false
+	}
 	id, err := s.store.EnqueueJobParams("restore", src.ID, agentID, "manual", req.Restore)
 	if err != nil {
 		writeErr(w, 409, err)

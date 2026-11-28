@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -103,8 +104,16 @@ func (a *Agent) runRestore(ctx context.Context, r *repo.Repo, lease *protocol.Le
 		// Docker volumes go back into their volumes, replacing what is there;
 		// mounted folders go back where they came from.
 		vols, mounts, err := dockerRestoreParts(entries, p.Paths)
-		if err != nil {
+		if err != nil && (!p.Rebuild || len(p.Paths) > 0) {
 			return nil, err
+		}
+		if p.Rebuild {
+			if runtime.GOOS == "windows" {
+				return nil, errors.New("a Docker app can only be set up again on Linux or macOS")
+			}
+			if err := a.rebuildDocker(ctx, r, s, entries, jl, add); err != nil {
+				return nil, err
+			}
 		}
 		if len(mounts) > 0 {
 			if runtime.GOOS == "windows" {
@@ -209,6 +218,67 @@ func (a *Agent) runRestore(ctx context.Context, r *repo.Repo, lease *protocol.Le
 	jl.Logf("restored %d files (%d bytes), every file checked against its content hash", total.Files, total.Bytes)
 	return map[string]any{"files": total.Files, "bytes": total.Bytes, "durationMs": time.Since(start).Milliseconds()}, nil
 }
+
+// rebuildDocker puts a Docker app's project folder back where it was and
+// loads the images that were built on the old server, so the app can be
+// started with docker compose up -d.
+func (a *Agent) rebuildDocker(ctx context.Context, r *repo.Repo, s *snapshot.Snapshot, entries []*snapshot.Entry, jl *jobLog, add func(engine.RestoreResult)) error {
+	var images []string
+	project := false
+	for _, e := range entries {
+		if rel, ok := strings.CutPrefix(e.Path, source.ProjectPrefix+"/"); ok {
+			project = true
+			full := "/" + rel
+			if engine.IsDenied(full, a.deny) {
+				return fmt.Errorf("%s is part of the BackupProof server's own data and can't be overwritten", full)
+			}
+			if !source.PutBackAllowed(full) {
+				return fmt.Errorf("%s can't be put back because it could change how this machine runs; restore to a folder instead", full)
+			}
+		}
+		if strings.HasPrefix(e.Path, source.ImagePrefix) && e.Type != snapshot.TypeDir {
+			images = append(images, e.Path)
+		}
+	}
+	if !project && len(images) == 0 {
+		jl.Logf("this backup has no project folder or images (made before BackupProof 0.7), so only the data is put back")
+		return nil
+	}
+	if project {
+		jl.Logf("putting the app's project folder back")
+		res, err := engine.Restore(ctx, r, s, "/", engine.RestoreOptions{Include: []string{source.ProjectPrefix}, StripPrefix: source.ProjectPrefix, Original: true, Log: jl.Logf})
+		add(res)
+		if err != nil {
+			return err
+		}
+	}
+	for _, e := range entries {
+		rel, ok := strings.CutPrefix(e.Path, source.ProjectPrefix+"/")
+		if ok && composeFileNames[path.Base(rel)] {
+			defer jl.Logf("when the data is back, start the app with: cd /%s && docker compose up -d", path.Dir(rel))
+		}
+	}
+	if len(images) == 0 {
+		return nil
+	}
+	tmp, err := os.MkdirTemp(a.dir, "images-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if _, err := engine.Restore(ctx, r, s, tmp, engine.RestoreOptions{Include: images, Log: jl.Logf}); err != nil {
+		return err
+	}
+	for _, img := range images {
+		jl.Logf("loading image %s", path.Base(img))
+		if err := source.LoadImage(ctx, filepath.Join(tmp, filepath.FromSlash(img))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var composeFileNames = map[string]bool{"compose.yaml": true, "compose.yml": true, "docker-compose.yaml": true, "docker-compose.yml": true}
 
 // dockerRestoreParts splits a selection in a Docker backup into the volumes
 // to replace (always whole: part of a volume can be restored to a folder)

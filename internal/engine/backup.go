@@ -522,6 +522,11 @@ func (b *Builder) SetOwners(prefix string, owners map[string][2]int) {
 // AddTree adds the contents of osRoot with manifest paths relative to it,
 // placed under prefix (e.g. a restic restore staged in a temp dir).
 func (b *Builder) AddTree(ctx context.Context, osRoot, prefix string) error {
+	return b.AddTreeSkipping(ctx, osRoot, prefix, nil)
+}
+
+// AddTreeSkipping is AddTree leaving out the files and folders skip picks.
+func (b *Builder) AddTreeSkipping(ctx context.Context, osRoot, prefix string, skip func(osPath string) bool) error {
 	osRoot, err := filepath.Abs(osRoot)
 	if err != nil {
 		return err
@@ -541,6 +546,12 @@ func (b *Builder) AddTree(ctx context.Context, osRoot, prefix string) error {
 		if d.IsDir() && IsDenied(p, b.deny) {
 			b.log("skipping %s: protected by this server", p)
 			return fs.SkipDir
+		}
+		if skip != nil && skip(p) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
