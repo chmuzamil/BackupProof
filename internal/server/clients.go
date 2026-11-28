@@ -334,26 +334,12 @@ func (s *Server) agentsFor(srcs []Source, agents []Agent) []Agent {
 
 // storageAlerts are about a whole storage, which other clients' items may
 // share, even though they're filed under one item: never client data.
+// Keep in step with ClientAlerts in models.go.
 var storageAlerts = map[string]bool{"check-failed": true, "storage-large": true}
 
 // storageJob is a job about a whole storage (a health check), filed under
 // one of the items using it: never client data.
 func storageJob(j *Job) bool { return j != nil && j.Kind == "check" }
-
-// alertsFor keeps the alerts about items the request's account may see.
-func (s *Server) alertsFor(r *http.Request, alerts []Alert) []Alert {
-	ids, err := s.visibleSourceIDs(r)
-	if err != nil {
-		return []Alert{}
-	}
-	out := []Alert{}
-	for _, a := range alerts {
-		if ids == nil || (a.SourceID != nil && ids[*a.SourceID] && !storageAlerts[a.Kind]) {
-			out = append(out, a)
-		}
-	}
-	return out
-}
 
 func (s *Server) seesProof(r *http.Request, p *ProofRow) bool {
 	if clientScope(r) == nil {

@@ -401,10 +401,10 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	alerts, _ := s.store.Alerts(true, 50)
+	alerts, _ := s.store.ClientAlerts(clientScope(r), true, 50)
 	notices := s.notices()
 	if clientScope(r) != nil {
-		alerts, notices = s.alertsFor(r, alerts), nil
+		notices = nil
 	}
 	writeJSON(w, 200, map[string]any{"sources": out, "agents": nonNil(agents), "alerts": nonNil(alerts), "counts": counts, "notices": nonNil(notices)})
 }
@@ -621,31 +621,10 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	ids, err := s.visibleSourceIDs(r)
+	jobs, err := s.store.ClientJobs(clientScope(r), sid, limit)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
-	}
-	if ids != nil && sid != 0 && !ids[sid] {
-		writeJSON(w, 200, []Job{})
-		return
-	}
-	if ids != nil && sid == 0 {
-		limit = 500 // filtered below
-	}
-	jobs, err := s.store.Jobs(sid, limit)
-	if err != nil {
-		writeErr(w, 500, err)
-		return
-	}
-	if ids != nil {
-		mine := []Job{}
-		for _, j := range jobs {
-			if ids[j.SourceID] && !storageJob(&j) {
-				mine = append(mine, j)
-			}
-		}
-		jobs = mine
 	}
 	writeJSON(w, 200, nonNil(jobs))
 }
@@ -889,31 +868,10 @@ func (s *Server) handleListProofs(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
-	ids, err := s.visibleSourceIDs(r)
+	ps, err := s.store.ClientProofs(clientScope(r), sid, limit)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
-	}
-	if ids != nil && sid != 0 && !ids[sid] {
-		writeJSON(w, 200, []ProofRow{})
-		return
-	}
-	if ids != nil && sid == 0 {
-		limit = 1000 // filtered below
-	}
-	ps, err := s.store.Proofs(sid, limit)
-	if err != nil {
-		writeErr(w, 500, err)
-		return
-	}
-	if ids != nil {
-		mine := ps[:0]
-		for _, p := range ps {
-			if p.SourceID != nil && ids[*p.SourceID] {
-				mine = append(mine, p)
-			}
-		}
-		ps = mine
 	}
 	writeJSON(w, 200, nonNil(ps))
 }
@@ -966,13 +924,10 @@ func (s *Server) handleLedgerVerify(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
-	a, err := s.store.Alerts(r.URL.Query().Get("open") == "1", 200)
+	a, err := s.store.ClientAlerts(clientScope(r), r.URL.Query().Get("open") == "1", 200)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
-	}
-	if clientScope(r) != nil {
-		a = s.alertsFor(r, a)
 	}
 	writeJSON(w, 200, nonNil(a))
 }

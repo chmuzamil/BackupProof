@@ -510,11 +510,24 @@ func (s *Store) Job(id int64) (*Job, error) {
 }
 
 func (s *Store) Jobs(sourceID int64, limit int) ([]Job, error) {
-	q := "SELECT " + jobCols + " FROM jobs"
+	return s.ClientJobs(nil, sourceID, limit)
+}
+
+// clientItems limits a query to one client's items (see clients.go).
+const clientItems = " AND source_id IN (SELECT id FROM sources WHERE client_id=?)"
+
+// ClientJobs is Jobs for one client's items (nil: every item), leaving out
+// storage health checks, which are about a whole storage.
+func (s *Store) ClientJobs(clientID *int64, sourceID int64, limit int) ([]Job, error) {
+	q := "SELECT " + jobCols + " FROM jobs WHERE 1=1"
 	var args []any
 	if sourceID > 0 {
-		q += " WHERE source_id=?"
+		q += " AND source_id=?"
 		args = append(args, sourceID)
+	}
+	if clientID != nil {
+		q += clientItems + " AND kind<>'check'"
+		args = append(args, *clientID)
 	}
 	q += " ORDER BY id DESC LIMIT ?"
 	args = append(args, limit)
@@ -614,11 +627,20 @@ func scanProof(row interface{ Scan(...any) error }, full bool) (*ProofRow, error
 }
 
 func (s *Store) Proofs(sourceID int64, limit int) ([]ProofRow, error) {
-	q := "SELECT " + proofCols + " FROM proofs"
+	return s.ClientProofs(nil, sourceID, limit)
+}
+
+// ClientProofs is Proofs for one client's items (nil: every item).
+func (s *Store) ClientProofs(clientID *int64, sourceID int64, limit int) ([]ProofRow, error) {
+	q := "SELECT " + proofCols + " FROM proofs WHERE 1=1"
 	var args []any
 	if sourceID > 0 {
-		q += " WHERE source_id=?"
+		q += " AND source_id=?"
 		args = append(args, sourceID)
+	}
+	if clientID != nil {
+		q += clientItems
+		args = append(args, *clientID)
 	}
 	q += " ORDER BY id DESC LIMIT ?"
 	rows, err := s.db.Query(q, append(args, limit)...)
@@ -777,11 +799,22 @@ func (s *Store) Alert(id int64) (*Alert, error) {
 }
 
 func (s *Store) Alerts(openOnly bool, limit int) ([]Alert, error) {
-	q := "SELECT id,source_id,agent_id,kind,message,created,resolved FROM alerts"
+	return s.ClientAlerts(nil, openOnly, limit)
+}
+
+// ClientAlerts is Alerts about one client's items (nil: all), leaving out
+// those about a whole storage.
+func (s *Store) ClientAlerts(clientID *int64, openOnly bool, limit int) ([]Alert, error) {
+	q := "SELECT id,source_id,agent_id,kind,message,created,resolved FROM alerts WHERE 1=1"
+	var args []any
 	if openOnly {
-		q += " WHERE resolved IS NULL"
+		q += " AND resolved IS NULL"
 	}
-	rows, err := s.db.Query(q+" ORDER BY id DESC LIMIT ?", limit)
+	if clientID != nil {
+		q += clientItems + " AND kind NOT IN ('check-failed','storage-large')"
+		args = append(args, *clientID)
+	}
+	rows, err := s.db.Query(q+" ORDER BY id DESC LIMIT ?", append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

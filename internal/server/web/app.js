@@ -1621,8 +1621,17 @@ function clientPicker(id, clientId, clientName) {
   api('/clients').then((clients) => {
     if (!clients || !clients.length) return;
     const sel = select([['', 'No client'], ...clients.map((c) => [String(c.id), c.name])], clientId ? String(clientId) : '', { name: 'client', 'aria-label': 'Client', class: 'inline' });
+    let current = sel.value;
     sel.addEventListener('change', busy(async () => {
+      const to = sel.value ? sel.selectedOptions[0].textContent : null;
+      const ok = await confirmDlg(h('div', null,
+        h('p', null, to ? `Put this item under ${to}?` : 'Take this item out of its client?'),
+        h('p', null, to ? `${to}’s people will see its whole history: past backups, restore tests, proofs and alerts, and its alerts will go to ${to}’s channels.` : 'Its client’s people will no longer see it or get its alerts.'),
+        h('p', { class: 'muted small' }, 'To give an item to a different owner without its history, remove it and protect it again under the new client.')),
+      to ? 'Move it' : 'Take it out', { title: 'Change the client?', danger: false });
+      if (!ok) { sel.value = current; return; }
       await put(`/sources/${id}/client`, { clientId: sel.value ? Number(sel.value) : null });
+      current = sel.value;
       toast(sel.value ? `Now under ${sel.selectedOptions[0].textContent}` : 'No client now', 'ok');
     }));
     fill(box, sel);
