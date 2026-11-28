@@ -39,7 +39,7 @@ type standby struct {
 	fetched   time.Time
 	contact   time.Time       // the last time the dashboard answered
 	handled   map[string]bool // "<item>@<due>" already run here or left to the dashboard
-	unsupport bool // the dashboard has no standby (older than 0.8)
+	unsupport bool            // the dashboard has no standby (older than 0.8)
 }
 
 // inTouch is called after each answer from the dashboard: it refreshes the
