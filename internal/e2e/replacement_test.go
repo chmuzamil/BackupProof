@@ -54,6 +54,10 @@ func TestRestoreOntoReplacementServer(t *testing.T) {
 	}
 	oldServer := enroll("old")
 	newServer := enroll("new")
+	// The dashboard proves its key to an agent moving to its address.
+	if _, err := agent.SetServer(ctx, filepath.Join(dir, "new"), ts.URL); err != nil {
+		t.Fatalf("set-server against the real dashboard: %v", err)
+	}
 	var agents []server.Agent
 	a.do("GET", "/api/agents", nil, &agents)
 	ids := map[string]int64{}

@@ -9,12 +9,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -231,6 +233,44 @@ func enroll(ctx context.Context, hc *http.Client, server, token, name, dir strin
 		return nil, err
 	}
 	st := &State{Server: server, AgentID: resp.AgentID, Token: resp.AgentToken, ServerKey: resp.ServerKey, Name: name}
+	b, _ := json.MarshalIndent(st, "", "  ")
+	return st, os.WriteFile(statePath(dir), b, 0o600)
+}
+
+// SetServer points an enrolled agent at a new dashboard address, after the
+// dashboard there proves it holds the key this agent enrolled with. The
+// agent's login never goes to an address that can't.
+func SetServer(ctx context.Context, dir, server string) (*State, error) {
+	return setServer(ctx, &http.Client{Timeout: 30 * time.Second}, dir, server)
+}
+
+func setServer(ctx context.Context, hc *http.Client, dir, server string) (*State, error) {
+	st, err := LoadState(dir)
+	if err != nil {
+		return nil, err
+	}
+	server = strings.TrimRight(strings.TrimSpace(server), "/")
+	u, err := url.Parse(server)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return nil, fmt.Errorf("%q isn't a dashboard address such as https://backup.example.com", server)
+	}
+	want, err := proof.ParsePublicKey(st.ServerKey)
+	if err != nil {
+		return nil, fmt.Errorf("this agent has no dashboard key to check against: %w", err)
+	}
+	nonce := make([]byte, 32)
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	c := &client{base: server, http: hc}
+	var resp protocol.IdentifyResponse
+	if _, err := c.raw(ctx, "/api/agent/identify", "", protocol.IdentifyRequest{Nonce: nonce}, &resp); err != nil {
+		return nil, fmt.Errorf("asking %s who it is: %w", server, err)
+	}
+	if !ed25519.Verify(want.Public, protocol.IdentifyMessage(nonce), resp.Signature) {
+		return nil, fmt.Errorf("%s isn't the dashboard this agent was connected to (it doesn't hold key %s), so nothing was changed", server, want.KeyID)
+	}
+	st.Server = server
 	b, _ := json.MarshalIndent(st, "", "  ")
 	return st, os.WriteFile(statePath(dir), b, 0o600)
 }

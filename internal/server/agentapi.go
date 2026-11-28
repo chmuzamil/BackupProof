@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,7 @@ func agentFrom(r *http.Request) *Agent { return r.Context().Value(agentCtxKey{})
 func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/agent/enroll", s.handleEnroll)
 	mux.HandleFunc("POST /api/agent/session", s.handleAgentSession)
+	mux.HandleFunc("POST /api/agent/identify", s.handleIdentify)
 	mux.HandleFunc("POST /api/agent/poll", s.agentAuth(s.handlePoll))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/log", s.agentAuth(s.handleJobLog))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/attest", s.agentAuth(s.handleAttest))
@@ -455,4 +457,23 @@ func (s *Server) proofRoot(last *ProofRow) (string, string, error) {
 		return "", "", errors.New("the proof has no content root")
 	}
 	return p.SnapshotID, root, nil
+}
+
+// handleIdentify signs an agent's challenge with the dashboard's key, so an
+// agent moving to a new address can check it's the same dashboard before it
+// sends its login there.
+func (s *Server) handleIdentify(w http.ResponseWriter, r *http.Request) {
+	var req protocol.IdentifyRequest
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	if len(req.Nonce) < 16 || len(req.Nonce) > 64 {
+		writeErr(w, 400, errors.New("the challenge must be 16 to 64 bytes"))
+		return
+	}
+	writeJSON(w, 200, protocol.IdentifyResponse{
+		ServerKey: s.key.Public().String(),
+		Signature: ed25519.Sign(s.key.Private, protocol.IdentifyMessage(req.Nonce)),
+	})
 }

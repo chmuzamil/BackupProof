@@ -40,6 +40,7 @@ const usage = `BackupProof — backups with cryptographic proof of recoverabilit
 Control plane & fleet:
   backupproof server  [--data DIR] [--listen :8420] [--public-url URL] [--tls-cert F --tls-key F]
   backupproof agent enroll --server URL --token TOKEN [--name NAME]
+  backupproof agent set-server URL      move an agent to the dashboard's new address
   backupproof agent run
 
 Standalone (no server needed):
@@ -371,7 +372,7 @@ func envOr(k, def string) string {
 
 func cmdAgent(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: backupproof agent enroll|run")
+		return errors.New("usage: backupproof agent enroll|set-server|run")
 	}
 	dir := filepath.Join(stateDir(), "agent")
 	switch args[0] {
@@ -391,6 +392,16 @@ func cmdAgent(ctx context.Context, args []string) error {
 			return err
 		}
 		fmt.Printf("enrolled as agent #%d (%s). Server ledger key: %s\nState: %s\n", st.AgentID, st.Name, st.ServerKey, dir)
+		return nil
+	case "set-server":
+		if len(args) != 2 {
+			return errors.New("usage: backupproof agent set-server https://NEW-DASHBOARD-ADDRESS")
+		}
+		st, err := agent.SetServer(ctx, dir, args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("this agent now connects to %s, which proved it is the same dashboard. Restart the agent to use it (systemctl restart backupproof-agent).\n", st.Server)
 		return nil
 	case "run":
 		a, err := agent.New(dir)

@@ -442,7 +442,7 @@ var planKnownGaps = []string{
 // for (attestedRoot), and the built-in server refuses its own data folder
 // (engine.IsDenied).
 var planLostDashboard = []string{
-	"If the dashboard backs itself up (Settings → Dashboard backup), rebuild it on a new server: set BP_PASSWORD and the access keys from that storage's recovery kit, run backupproof server restore-dashboard --repo '<storage address>' --data /var/lib/backupproof, start the dashboard and point its address at the new server. Accounts, items, schedules and proof history come back, and connected servers reconnect by themselves.",
+	"If the dashboard backs itself up (Settings → Dashboard backup), rebuild it on a new server: set BP_PASSWORD and the access keys from that storage's recovery kit, run backupproof server restore-dashboard --repo '<storage address>' --data /var/lib/backupproof, start the dashboard and point its address at the new server. Accounts, items, schedules and proof history come back, and connected servers reconnect by themselves. If the dashboard's address changes, run backupproof agent set-server <new address> on each server, then restart its agent: it checks the new address holds the same dashboard key before switching.",
 	"Without a dashboard backup, your backups still don't depend on the dashboard. Each storage holds the encrypted data and a copy of the signed proofs.",
 	"On any computer, download the backupproof program, then set BP_PASSWORD from the recovery kit, and the storage's access keys or login.",
 	"List the backups with: backupproof snapshots --repo '<storage address>'",

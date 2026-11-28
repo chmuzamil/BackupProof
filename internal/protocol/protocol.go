@@ -43,6 +43,22 @@ type EnrollResponse struct {
 	ServerKey  string `json:"serverKey"` // pins the ledger checkpoint key
 }
 
+// IdentifyRequest asks a dashboard to prove it holds its key, before an
+// agent moves to a new address (backupproof agent set-server).
+type IdentifyRequest struct {
+	Nonce []byte `json:"nonce"`
+}
+
+type IdentifyResponse struct {
+	ServerKey string `json:"serverKey"`
+	Signature []byte `json:"signature"` // over IdentifyMessage(nonce)
+}
+
+// IdentifyMessage is what a dashboard signs to prove who it is.
+func IdentifyMessage(nonce []byte) []byte {
+	return append([]byte("backupproof-dashboard-identity/v1\n"), nonce...)
+}
+
 type PollRequest struct {
 	Version string `json:"version"`
 	Docker  bool   `json:"docker"`
