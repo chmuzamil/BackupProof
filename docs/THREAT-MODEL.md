@@ -179,9 +179,20 @@ within one storage, so two storages can't be compared.
   - After an agent's first session, its long-lived token is accepted only to
     start a session.
   - Revoking an agent ends its sessions.
-- **Routes:** `enroll`, `session`, `poll`, `jobs/{id}/log`,
-  `jobs/{id}/attest`, `jobs/{id}/finish`. Each one after `session` checks that
+- **Routes:** `enroll`, `session`, `identify`, `poll`, `jobs/{id}/log`,
+  `jobs/{id}/attest`, `jobs/{id}/finish`. Each one after `identify` checks that
   the job is leased to the calling agent.
+- **Moving to a new dashboard address** (0.7, `backupproof agent set-server`).
+  The agent sends `identify` a random 32-byte challenge, without its token, and
+  switches only if it comes back signed with the dashboard key it enrolled
+  with. The signed message starts with `backupproof-dashboard-identity/v1`,
+  which no log checkpoint (whose first line ends in `/log`) or DSSE envelope
+  can start with, so the open route can't be used to sign either.
+- **Restores onto another server** (0.7) are an administrator's choice and are
+  audited. The lease then goes to that server, with the item's storage and
+  database secrets. Setuid and setgid bits and extended attributes (ACLs,
+  capabilities) are only put back with the file's original owner, so a restore
+  into a folder can't create programs that run as someone else.
 - **Leases** carry the item's source settings, the storage password and
   credentials, the snapshot to test and its expected root, a sampling seed
   taken from the ledger head (so a health-check sample can't be chosen in
@@ -196,7 +207,8 @@ within one storage, so two storages can't be compared.
 **Residual risks**
 
 - A lease contains storage secrets in plaintext, protected by TLS. An agent
-  that has been compromised receives them for every job it runs.
+  that has been compromised receives them for every job it runs, and for
+  restores an administrator sends to it.
 - An agent older than 0.5 has no sessions: its long-lived token alone
   authenticates it.
 - Session requests are bound to a time window, not a one-use challenge. A

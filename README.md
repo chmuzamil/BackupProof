@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chmuzamil/BackupProof/releases"><img src="https://img.shields.io/badge/version-v0.6.1-0a7bbb" alt="version v0.6.1"></a>
+  <a href="https://github.com/chmuzamil/BackupProof/releases"><img src="https://img.shields.io/badge/version-v0.7.0-0a7bbb" alt="version v0.7.0"></a>
   <a href="https://github.com/chmuzamil/BackupProof/actions/workflows/test.yml"><img src="https://github.com/chmuzamil/BackupProof/actions/workflows/test.yml/badge.svg?branch=main" alt="build status"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/go-1.27-00add8" alt="go 1.27"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c9a2a" alt="license MIT"></a>
@@ -28,6 +28,17 @@ One static binary is the dashboard server, the agent for each protected server, 
   <a href="https://backupproof.dev/docs/"><b>Docs</b></a> &nbsp;·&nbsp;
   <a href="https://github.com/chmuzamil/BackupProof/releases/latest"><b>Download</b></a>
 </p>
+
+## New in 0.7: recover anywhere
+
+- **Restore onto a replacement server.** Files go back in their original places on the server you choose, Docker volumes are created there, and databases load into the database server or container you name there. Then move the item to that server and its backups carry on.
+- **Docker apps can be set up again on a new server.** Backups now hold the Compose project folder (Compose files, `.env`, secret files, Dockerfiles) and the images built on the server. **Also set the app up** puts them back, and every database in the app's containers is also saved as a dump, with its users.
+- **Server settings items** save a Linux server's firewall rules, packages, services, cron jobs and `/etc`, with a script that applies them to a fresh server.
+- **Replacing a database saves the current one first**, so it can be undone.
+- **Object Lock keeps old data locked** while new backups still use it.
+- **More of each file is kept:** setuid bits, owner names and, on Linux, ACLs and other extended attributes.
+- **`backupproof agent set-server`** moves a server to the dashboard's new address once the dashboard proves its key.
+- **The home page reminds you** to back up the dashboard and to save each storage's recovery kit.
 
 ## New in 0.5 and 0.6
 
@@ -215,10 +226,12 @@ The dashboard uses plain language ("Restore tested ✓", "Needs attention"), sho
 1. Pick a backup. Ones that passed a restore test are marked.
 2. Tick files or folders, or leave everything unticked.
 3. **Download as zip**, or restore on a server:
-   - **Where it came from**: same-named files are replaced, other files are left alone, owners and permissions are kept.
-   - **A new folder**, on the same or another server. Files keep their full path inside it.
+   - **Where it came from**: same-named files are replaced, other files are left alone, owners, permissions and (on Linux) extended attributes are kept.
+   - **A new folder**. Files keep their full path inside it.
 
-Databases restore **into a new database** (or a new file for SQLite) next to the original, or **replace the original** after you type its name. Docker items **put the app's data back**: the containers using it are stopped, each volume's contents are replaced exactly, mounted folders are put back where they came from, and the containers start again.
+   **On server** picks the server: the original, or a replacement for a lost one (Linux and macOS backups onto Linux or macOS, Windows onto Windows).
+
+Databases restore **into a new database** (or a new file for SQLite) next to the original, or **replace the original** after you type its name; the current database is saved on the server first and kept for 7 days. On another server, name the container or address the database runs at there. Docker items **put the app's data back**: the containers using it are stopped, each volume's contents are replaced exactly (volumes that don't exist yet are created), mounted folders are put back where they came from, and the containers start again. On a new server, **Also set the app up** first puts the project folder back and loads the images built on the old server; then run `docker compose up -d` in that folder.
 
 Only backups with a signed proof for that item can be restored, and every file is checked against its content hash as it's written or downloaded.
 
@@ -250,7 +263,9 @@ Choose **Protect something → Docker app or volumes**. BackupProof lists your C
 - `docker/volumes/<name>/…`: each volume's files, with owners
 - `docker/mounts/<path>…`: folders and files on the server mounted into the containers (bind mounts such as `./data`), unless you untick **Include folders mounted into the containers**. System paths such as `/proc`, `/tmp` and the Docker socket are never included.
 - `docker/containers/<name>.json`: each container's settings
-- `docker/compose/<project>/…`: the Compose files and `.env`
+- `docker/project/<path>…`: the Compose project folder: Compose files, `.env` and `env_file` files, secret files, Dockerfiles and build contexts (not `.git`, `node_modules` or data folders mounted into the containers)
+- `docker/images/<image>.tar`: images built on the server rather than pulled, which a new server couldn't download (turn off with `"skipImages": true`)
+- `docker/databases/<container>/…`: a dump of every database in the app's PostgreSQL, MySQL, MariaDB and MongoDB containers, taken while they run, with their users and roles (turn off with `"skipDatabases": true`). The restore test loads the PostgreSQL dumps into a fresh server.
 
 Tick **Stop the containers during each backup** for apps with a database, so files are copied while nothing writes to them; the containers start again straight after. Volumes are read from Docker's folder where possible, or through a small `busybox` helper container (Docker Desktop).
 
@@ -277,7 +292,11 @@ Results appear as ordinary checks in the signed proof, named `app-sandbox-start`
 
 Administrators can use **Servers → Recovery plan** to build a plan for one server to print or download ahead of time: what to restore and in what order, the newest backup that passed a restore test, how long it took, the storage and recovery kit you need, the exact dashboard and command-line steps, and what isn't covered. Steps a person must confirm, including DNS and firewall changes, are kept apart from what the restore test already checked automatically. It never includes passwords, a container's environment or `.env` contents. The same data is at `GET /api/agents/{id}/recovery-plan`.
 
-Plans also say plainly what recovery can't do yet: database restores from the dashboard go to the original server, and Docker put-back restores volumes and mounted folders but not Compose files.
+Plans also say plainly what recovery can't do yet, such as changing DNS, and warn when a Linux server has no **Server settings** item.
+
+## Server settings
+
+**Protect something → Server settings** saves what it takes to set up a replacement for a Linux server, beyond its data: `/etc`, cron jobs and programs in `/usr/local`, the packages installed by hand (apt, dnf or pacman), the firewall rules (ufw, firewalld, nftables or iptables), the enabled services and the Docker version. Restore it to a folder on the new server and read `system/rebuild.sh`: `sh system/rebuild.sh` shows what it would do, and `sh system/rebuild.sh --apply` installs the packages, puts the firewall rules and cron jobs back, and enables the services. It never copies `/etc` wholesale, so the new server keeps its own network, disk and SSH settings; it lists the app settings to compare and copy.
 
 ## Dashboard backup
 
@@ -288,7 +307,7 @@ export BP_PASSWORD=...        # from that storage's recovery kit, plus its acces
 backupproof server restore-dashboard --repo 's3://bucket/prefix?endpoint=...' --data /var/lib/backupproof
 ```
 
-It restores into an empty folder and checks the proof ledger it brought back. Start the dashboard and point its address at the new server; connected servers reconnect by themselves. `--list` shows the dashboard backups in a storage.
+It restores into an empty folder and checks the proof ledger it brought back. Start the dashboard and point its address at the new server; connected servers reconnect by themselves. If the address changes, run `backupproof agent set-server https://new-address` on each server and restart its agent: it switches only after the new address proves it holds the same dashboard key. `--list` shows the dashboard backups in a storage.
 
 ## API
 

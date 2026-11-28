@@ -6,21 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-28
+
+Recover anywhere: everything needed to set a lost server up again on a new one.
+
 ### Added
 
 - **Restore onto a replacement server.** On the Restore page, **On server** now applies to every kind of restore, not only to a new folder. Files go back in their original places on the chosen server (Linux and macOS backups onto Linux or macOS, Windows onto Windows), Docker volumes are created there and filled, and a database loads into the database server or container you name on that server. Restoring onto a second server, moving the item there under Edit, and backing up and restore-testing there is covered by a new end-to-end test.
-
 - **Docker apps: every database is dumped as well as copied.** A Docker item now dumps each database in its PostgreSQL, MySQL, MariaDB and MongoDB containers while they run, under `docker/databases/<container>/`, with their users and roles (`globals.sql`, `users.sql`). A copy of a running database's files may not open; a dump loads into any server, and the restore test loads the PostgreSQL ones into a fresh server. A dump that fails raises a "backup incomplete" alert. Turn it off with `"skipDatabases": true`.
 - **MySQL and MariaDB items can save their users and grants** (`mysql/users.sql`), like PostgreSQL's users and roles. It's on for new database items in a container, whose administrator login can read them. If the login can't, the backup is kept and an alert says so, instead of the backup failing.
-
 - **More of each file is kept: setuid, setgid and sticky bits, owner names, and extended attributes.** Owner names let a restore on a replacement server give files to the same account there (`www-data`, `postgres`) even when its number differs; the number is used when the name isn't found. Extended attributes, kept on Linux, hold ACLs and file capabilities (`setcap`). They are restored with the owner, in place: a restore into a new folder leaves out setuid, setgid and the attributes, so it can't create programs that run as someone else. SELinux labels aren't copied; files get the label of where they land. Docker volumes keep their numeric owners, which belong to the container's users. Older versions read these backups as before.
-
 - **Docker apps can be set up again on a new server.** A Docker item now backs up the app's whole Compose project folder (Compose files, `.env` and `env_file` files, secret files, Dockerfiles and build contexts, but not `.git`, `node_modules` or data folders mounted into the containers) under `docker/project/`, and saves each image that was built on the server rather than pulled (`docker save`, under `docker/images/`), since a new server can't download it. On the Restore page, **Also set the app up** puts the project folder back where it was and loads the images; the job log then says where to run `docker compose up -d`. It's ticked when you choose another server. Turn image saving off with `"skipImages": true`.
-
 - **`backupproof agent set-server URL`** moves an agent to the dashboard's new address, for when the dashboard is rebuilt somewhere else. The agent first sends the address a random challenge and checks it comes back signed with the dashboard key it enrolled with; only then does it save the address, and its login is never sent to an address that fails. Restart the agent afterwards.
-
 - **The home page reminds an administrator to keep what recovery depends on:** turning on the dashboard's own backup, and saving the recovery kit of each storage (it holds the password the backups are encrypted with, which nothing else has). Each reminder goes away once it's done.
-
 - **"Server settings" items** save what it takes to set up a replacement for a Linux server, beyond its data: `/etc`, cron jobs and programs in `/usr/local`, the packages installed by hand (apt, dnf or pacman), the firewall rules (ufw, firewalld, nftables or iptables), the enabled services and the Docker version. Each backup includes `system/rebuild.sh`: restored on a fresh server, it shows what it would do, and with `--apply` installs the packages, puts the firewall rules and cron jobs back, and enables the services. It never copies `/etc` wholesale, so the new server keeps its own network, disk and SSH settings, and it lists the app settings to compare and copy. The recovery plan warns when a Linux server has no such item.
 
 ### Fixed
