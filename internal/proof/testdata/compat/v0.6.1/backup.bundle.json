@@ -1,0 +1,48 @@
+{
+  "format": "backupproof-bundle/v1",
+  "envelope": {
+    "payloadType": "application/vnd.in-toto+json",
+    "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiYmFja3VwcHJvb2Y6ZmUyYTc4MjA3ZTAzODNmNmY1MjUyZjBiMzVmZmY5MGEvc25hcHNob3QvMDYzYzRjYjRjZjNkZDJlNThiNDM3Nzg5ZDc4YWNjNzE3NjE4ZTE1NzU1MWMwNmMzYTY3OWNlNDBkYzIyMDU4NSIsImRpZ2VzdCI6eyJibGFrZTMiOiI5MzA0ZTdlMjVlMjgxYzg0ZTNjYTY0NzI5ZmZiNjk1NmY5NmQ4N2JjMDY4N2QwMWRmOThkMDNiYzJlYzMwMThiIn19XSwicHJlZGljYXRlVHlwZSI6Imh0dHBzOi8vYmFja3VwcHJvb2YuZGV2L2F0dGVzdGF0aW9uL2JhY2t1cC92MSIsInByZWRpY2F0ZSI6eyJyZXBvSWQiOiJmZTJhNzgyMDdlMDM4M2Y2ZjUyNTJmMGIzNWZmZjkwYSIsInNuYXBzaG90SWQiOiIwNjNjNGNiNGNmM2RkMmU1OGI0Mzc3ODlkNzhhY2M3MTc2MThlMTU3NTUxYzA2YzNhNjc5Y2U0MGRjMjIwNTg1Iiwic291cmNlIjoiZmlsZXMiLCJraW5kIjoiZmlsZXMiLCJob3N0IjoiY29tcGF0LWZpeHR1cmVzIiwidGltZSI6IjIwMjYtMTEtMjhUMTI6NTQ6MTUuOTk4NzI3MjA2WiIsImVudHJpZXMiOjYsImJ5dGVzIjo0OCwiZHVyYXRpb25NcyI6Mywic3RvcmFnZSI6eyJsb2NhdGlvbiI6Ii90bXAvdG1wLkpkSEh3aW9nNFMvcmVwby12MC42LjEifSwiZW5naW5lIjoiYmFja3VwcHJvb2YvMC42LjEifX0=",
+    "signatures": [
+      {
+        "keyid": "bp:882f4eb19431f55e",
+        "sig": "1kucJsHIfPJiwQYSV6hJLvP5Tbau4wPo0tq8wabUGMxDV2xuoCVLgpmDXRkDktrm4DHCa1Y2X7Vj4rrFMHe0DA=="
+      }
+    ]
+  },
+  "ledger": [
+    {
+      "seq": 1,
+      "time": "2026-11-28T12:54:16.003386937Z",
+      "kind": "backup",
+      "subject": "063c4cb4cf3dd2e58b437789d78acc717618e157551c06c3a679ce40dc220585",
+      "envelopeDigest": "fe23410dbde86b9b8bd47f88db1dff5b62a5816085ffec656452f76e012f4719",
+      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+      "hash": "b137c7fa970a7f288d2a8a541c22292e5723e5a9993f7a94860743f289e979d5"
+    },
+    {
+      "seq": 2,
+      "time": "2026-11-28T12:54:16.104014324Z",
+      "kind": "drill",
+      "subject": "063c4cb4cf3dd2e58b437789d78acc717618e157551c06c3a679ce40dc220585",
+      "envelopeDigest": "eb26af45d39f4930c20e23985261f79bb134f3b550085e3480318694e137fc96",
+      "prev": "b137c7fa970a7f288d2a8a541c22292e5723e5a9993f7a94860743f289e979d5",
+      "hash": "d1f95e48dc95994160ed49e5e1ce0dfd4a05fc3837aea4cdb35bbc8373805ca0"
+    }
+  ],
+  "checkpoint": {
+    "origin": "backupproof-cli@compat-fixtures",
+    "seq": 2,
+    "head": "d1f95e48dc95994160ed49e5e1ce0dfd4a05fc3837aea4cdb35bbc8373805ca0",
+    "time": "2026-11-28T12:54:16.400338625Z",
+    "keyid": "bp:882f4eb19431f55e",
+    "sig": "9Z51//XIOvChGoXny16Ha3tfQBUcHWTYPtA7nj/0iUiDtQ6ygHx01PltrSH4IWSsCsicEoQjXSzgzpZzv2a2BA=="
+  },
+  "keys": [
+    {
+      "name": "cli@compat-fixtures",
+      "keyid": "bp:882f4eb19431f55e",
+      "public": "pyykTLjJtG92egm6wbL8g8iiKmvgRNcbLK27A+RbjHU="
+    }
+  ]
+}

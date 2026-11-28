@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "kdf": {
+    "algo": "argon2id",
+    "time": 3,
+    "memoryKiB": 65536,
+    "threads": 4,
+    "salt": "PgK4L+475Cr8wCKYQdl7rw=="
+  },
+  "wrapped": "EDk7RDFxaj8gq6/O7MV9wTYYPWO/N8VwpR+OzZXjWF1Raq/Ri5TNuHiAP/wTXYelyPyss9F3KFLPrg6GyfIUBFsPIPpGi7+Sw22ofFFE8M1IevUjEtpn4is28W7p0SMy9RdYoQTjqYFz4L3JVDnWO26a+EQC3yFPJbJiCdvyME8gb94tQF8NG6O83ej/b/258IcjWVK26qXcj9lVFqYH9oBl3cIupNpi3wnJVWxSXFhNA/aapD6xcdPTFvZ3AXZeXN7hXZWhJ3PS",
+  "created": "2026-11-28T12:54:15Z",
+  "host": "compat-fixtures"
+}
