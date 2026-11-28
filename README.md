@@ -418,7 +418,7 @@ Cloud storage sometimes refuses a request for a while (HTTP 500 or 503). BackupP
 - **Error reports.** Off by default; see [Error reporting](#error-reporting-optional) for what an opted-in report can contain.
 - **Restore-test sandboxes.** `--network none`, memory, CPU and PID limits with no swap, `no-new-privileges`, the database on tmpfs (or a throwaway disk volume when it's large), restored files mounted read-only, and the image recorded by digest.
 - **Dashboard backups.** The dashboard's own backup includes its secret key, so that storage's recovery kit can rebuild the dashboard *and* read the passwords it holds for your other storage. Keep that kit as safe as the dashboard itself.
-- **Ransomware.** Use S3 Object Lock in COMPLIANCE mode and storage credentials that cannot delete. Prune skips locked objects. Run restore tests on a different server.
+- **Ransomware.** Use S3 Object Lock in COMPLIANCE mode and storage credentials that cannot delete. Prune skips locked objects, and each backup keeps the lock moving forward on all data still in use, so data stored long ago and shared by new backups stays locked too. Run restore tests on a different server.
 
 ## Limits
 
@@ -445,7 +445,7 @@ What BackupProof doesn't do yet, or does with a limit worth knowing:
 
 ## Roadmap
 
-- Later, as people ask: PostgreSQL point-in-time recovery and MySQL physical backups, MSSQL and Redis, Object Lock retention extension during maintenance, Kubernetes volumes, Windows VSS snapshots, single sign-on (OIDC/LDAP)
+- Later, as people ask: PostgreSQL point-in-time recovery and MySQL physical backups, MSSQL and Redis, Kubernetes volumes, Windows VSS snapshots, single sign-on (OIDC/LDAP)
 
 ## Contributing
 

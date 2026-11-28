@@ -284,7 +284,9 @@ func LoadRecords(ctx context.Context, r *repo.Repo) ([]Record, error) {
 // verified snapshots) and reclaims unreferenced data.
 func Maintain(ctx context.Context, e *Env, sourceName string, policy retention.Policy, verified []string) (forgotten int, pruned engine.PruneResult, err error) {
 	if policy.Empty() {
-		return 0, pruned, nil
+		// Nothing is deleted, but Object Lock still has to keep up.
+		_, err := engine.KeepLocked(ctx, e.Repo, e.Log)
+		return 0, pruned, err
 	}
 	all, err := snapshot.List(ctx, e.Repo)
 	if err != nil {

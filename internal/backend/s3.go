@@ -214,3 +214,24 @@ func (s *S3) GetRange(ctx context.Context, key string, offset, length int64) ([]
 	}
 	return b, nil
 }
+
+// LockDays is the Object Lock retention set on new objects, or 0.
+func (s *S3) LockDays() int {
+	if s.cfg.ObjectLockMode == "" {
+		return 0
+	}
+	return s.cfg.ObjectLockDays
+}
+
+// ExtendLock sets an object's retention to until, in the storage's mode.
+func (s *S3) ExtendLock(ctx context.Context, key string, until time.Time) error {
+	_, err := s.client.PutObjectRetention(ctx, &s3.PutObjectRetentionInput{
+		Bucket: aws.String(s.cfg.Bucket),
+		Key:    aws.String(s.key(key)),
+		Retention: &types.ObjectLockRetention{
+			Mode:            types.ObjectLockRetentionMode(s.cfg.ObjectLockMode),
+			RetainUntilDate: aws.Time(until),
+		},
+	}, noSDKRetry)
+	return err
+}

@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Docker apps can be set up again on a new server.** A Docker item now backs up the app's whole Compose project folder (Compose files, `.env` and `env_file` files, secret files, Dockerfiles and build contexts, but not `.git`, `node_modules` or data folders mounted into the containers) under `docker/project/`, and saves each image that was built on the server rather than pulled (`docker save`, under `docker/images/`), since a new server can't download it. On the Restore page, **Also set the app up** puts the project folder back where it was and loads the images; the job log then says where to run `docker compose up -d`. It's ticked when you choose another server. Turn image saving off with `"skipImages": true`.
 
+### Fixed
+
+- **Object Lock now protects old data that new backups still use.** Each object was locked for the lock period from its upload only. Backups share data, so a file stored a year ago is part of today's backup, but its lock had long ended and whoever held the storage keys could delete it. Now every backup's cleanup moves the lock forward on everything still in use (the storage's settings and keys, every backup record and index, and the data they use), once every half lock period, so nothing in use is ever locked for less than the period. Data no backup uses any more is left to expire, so cleanup can delete it. This runs even when an item keeps every backup.
+
 ### Changed
 
 - **Replacing a database saves the current one first.** Before **Replace the original** loads a backup, the agent dumps the database as it is now, with the same tools and options as a backup, into its data folder (`replaced-databases/`, kept for 7 days). If that copy can't be made, nothing is changed. The job result and log say where the copy is.

@@ -66,6 +66,11 @@ func Prune(ctx context.Context, r *repo.Repo, opts PruneOptions) (PruneResult, e
 		// Never delete data when we cannot see every reference.
 		return res, fmt.Errorf("refusing to prune: %d snapshot(s) unreadable: %s", len(errs), errs[0])
 	}
+	if !opts.DryRun {
+		if _, err := extendLocks(ctx, r, refs, time.Now(), opts.Log); err != nil {
+			return res, err
+		}
+	}
 	if r.Config().Version >= 2 {
 		return pruneV2(ctx, r, opts, refs)
 	}

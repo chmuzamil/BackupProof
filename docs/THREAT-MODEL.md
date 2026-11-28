@@ -102,7 +102,7 @@ within one storage, so two storages can't be compared.
 | Change a chunk, pack or index | AEAD fails, or the keyed name doesn't match: the read fails and checks report it |
 | Swap two objects | Associated data binds each object to its kind and name |
 | Delete chunks | `check` and the weekly health check report missing chunks; a restore test fails |
-| Roll the storage back, or drop recent backups | Restore tests ask for snapshot IDs the dashboard took from signed backup statements, never "latest"; a missing one fails. Object Lock stops deletion for the lock period |
+| Roll the storage back, or drop recent backups | Restore tests ask for snapshot IDs the dashboard took from signed backup statements, never "latest"; a missing one fails. Object Lock stops deletion for the lock period, and every backup moves the lock forward on all the data still in use, not only on what it uploaded (`internal/engine/locks.go`) |
 | Plant a snapshot in shared storage | Restore tests only test snapshots attested by the item's own agent, and check the restored content root against the attested one |
 | Hostile objects meant to crash or exhaust the reader | Fuzz tests on blobs, key files, file lists, proofs and evidence packs; bounded key derivation settings |
 | A restore writing outside its folder | A file list with a `..`, `.` or empty path segment is refused when read (`internal/snapshot`), and restore won't write through links; tests plant links outside the target |
