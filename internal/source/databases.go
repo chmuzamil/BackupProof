@@ -81,9 +81,9 @@ func backupPostgres(ctx context.Context, s Spec, b *engine.Builder, log engine.L
 	meta["dumpBytes"] = n
 	meta["dumpFormat"] = "pg_dump-custom"
 	if s.Globals {
-		log("dumping PostgreSQL globals")
+		log("dumping PostgreSQL users and roles")
 		if _, err := streamCommand(ctx, b, "postgres/globals.sql", toolCmd(ctx, s, pgEnv(s), "pg_dumpall", append(pgConnArgs(s), "--globals-only", "--no-password")...)); err != nil {
-			return nil, err
+			b.Warn("the database's users and roles couldn't be saved (%v): the login needs to be a database administrator, or turn off \"Also back up users and roles\"", err)
 		}
 	}
 	return meta, nil
@@ -166,6 +166,12 @@ func backupMySQL(ctx context.Context, s Spec, b *engine.Builder, log engine.Logg
 	}
 	meta["dumpBytes"] = n
 	meta["dumpTool"] = tool
+	if s.Globals {
+		log("saving MySQL users and grants")
+		if err := addMySQLUsers(ctx, s, b, "mysql/users.sql"); err != nil {
+			b.Warn("the database's users couldn't be saved (%v): the login needs to be able to read mysql.user, or turn off \"Also back up users and roles\"", err)
+		}
+	}
 	return meta, nil
 }
 

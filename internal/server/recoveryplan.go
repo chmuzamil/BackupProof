@@ -393,6 +393,7 @@ func planSteps(item *planItem, src Source, r Repository, snap string) {
 		cli("")
 		item.NotCovered = append(item.NotCovered,
 			"Docker put-back restores volumes and mounted folders only. It doesn't recreate Compose files, images or containers, so on a new server they have to exist first.",
+			"Each database running in the app's containers is also saved as a dump under docker/databases/<container>/, with its users and roles. If a database's volume copy won't start, load its dump instead.",
 			"The Compose files are in the backup under docker/compose/ and container settings under docker/containers/. Restore them to a folder, read them before using them (they may include an .env with passwords, and a restored file can do anything Docker can), then start the app yourself with docker compose up -d.")
 		item.Confirm = append(item.Confirm, "Open the app in a browser and do something that depends on its data.")
 	case "command":

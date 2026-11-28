@@ -40,6 +40,9 @@ type DockerSpec struct {
 	// Mounts also backs up the folders and files on this server that are
 	// mounted into the containers (bind mounts), such as ./data in Compose.
 	Mounts bool `json:"mounts,omitempty"`
+	// SkipDatabases turns off dumping the databases that run in the app's
+	// containers (PostgreSQL, MySQL, MariaDB, MongoDB), which is on by default.
+	SkipDatabases bool `json:"skipDatabases,omitempty"`
 }
 
 // systemMounts are parts of the machine itself that containers often mount
@@ -144,6 +147,7 @@ type dockerContainer struct {
 	Mounts []dockerMount
 	Labels map[string]string
 	Run    bool
+	Image  string
 }
 
 func docker(ctx context.Context, args ...string) ([]byte, error) {
@@ -191,13 +195,16 @@ func inspectContainers(ctx context.Context, d *DockerSpec) ([]dockerContainer, e
 		var c struct {
 			Name   string
 			Mounts []dockerMount
-			Config struct{ Labels map[string]string }
-			State  struct{ Running bool }
+			Config struct {
+				Labels map[string]string
+				Image  string
+			}
+			State struct{ Running bool }
 		}
 		if err := json.Unmarshal(r, &c); err != nil {
 			return nil, err
 		}
-		cs = append(cs, dockerContainer{Name: strings.TrimPrefix(c.Name, "/"), Raw: r, Mounts: c.Mounts, Labels: c.Config.Labels, Run: c.State.Running})
+		cs = append(cs, dockerContainer{Name: strings.TrimPrefix(c.Name, "/"), Raw: r, Mounts: c.Mounts, Labels: c.Config.Labels, Run: c.State.Running, Image: c.Config.Image})
 	}
 	return cs, nil
 }
@@ -285,6 +292,12 @@ func backupDocker(ctx context.Context, s Spec, b *engine.Builder, log engine.Log
 		}
 	}
 	vols = uniq(vols)
+	// Databases are dumped first, while they run: a copy of a running
+	// database's files may not open, and a dump loads into any server.
+	var dumped []string
+	if !d.SkipDatabases {
+		dumped = dumpContainerDatabases(ctx, cs, b, log)
+	}
 	if d.Stop {
 		var users []string
 		for _, c := range cs {
@@ -390,7 +403,7 @@ func backupDocker(ctx context.Context, s Spec, b *engine.Builder, log engine.Log
 			mounts = append(mounts, m)
 		}
 	}
-	return map[string]any{"volumes": vols, "mounts": mounts, "containers": names, "project": project}, nil
+	return map[string]any{"volumes": vols, "mounts": mounts, "containers": names, "project": project, "databases": dumped}, nil
 }
 
 // ContainersUsing lists running containers with a bind mount at, inside or

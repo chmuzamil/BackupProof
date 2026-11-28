@@ -2660,6 +2660,8 @@ async function pageProtect() {
       if (o.inv && o.inv.container) {
         const spec = { kind: o.kind, container: o.inv.container };
         if (d.database.trim()) spec.database = d.database.trim();
+        // A container's own admin login can read users and roles; a replacement server needs them.
+        if (o.kind === 'postgres' || o.kind === 'mysql') spec.globals = true;
         return [{ name, spec }];
       }
       if (o.inv && o.inv.wpConfig) return [{ name, spec: { kind: 'mysql', wpConfig: o.inv.wpConfig } }];
@@ -3765,7 +3767,7 @@ async function pageSourceForm(id) {
     uri: input({ name: 'db-uri', type: 'password', autocomplete: 'off', placeholder: sp.uri === '(redacted)' ? '' : 'mongodb://user:pass@host:27017/db…' }),
     container: input({ name: 'container', code: true, value: sp.container || '' }),
     wpConfig: input({ name: 'wp-config', code: true, value: sp.wpConfig || '', placeholder: '/var/www/site/wp-config.php…' }),
-    globals: checkbox('Also back up users and roles (pg_dumpall --globals-only)', sp.globals),
+    globals: checkbox('Also back up users and roles', sp.globals, 'Needed to recreate the app’s database login on a new server. Needs an administrator login to the database.'),
     command: input({ name: 'command', code: true, value: sp.command || '', placeholder: 'redis-cli --rdb -…' }),
     preHook: input({ name: 'pre-hook', code: true, value: sp.preHook || '' }),
     postHook: input({ name: 'post-hook', code: true, value: sp.postHook || '' }),
@@ -3824,7 +3826,7 @@ async function pageSourceForm(id) {
       k === 'files' ? [field('Folders', f.paths, 'One full folder path per line.'), field('Skip these files', f.excludes, 'One pattern per line, e.g. *.tmp')] : null,
       k === 'postgres' || k === 'mysql' ? [dbRow, h('div', { class: 'row' }, field('Password', f.password, id ? 'Leave empty to keep the saved password.' : null), field('Docker container (optional)', f.container, 'Run the backup tools inside this container (no password needed).'))] : null,
       k === 'mysql' ? field('WordPress settings file', f.wpConfig, 'Optional: read the login from this wp-config.php automatically.') : null,
-      k === 'postgres' ? f.globals.el : null,
+      k === 'postgres' || k === 'mysql' ? f.globals.el : null,
       k === 'mongodb' ? [field('Connection address (URI)', f.uri, sp.uri === '(redacted)' ? 'Saved. Leave empty to keep it, or fill in the fields below instead.' : 'Either an address like this, or fill in the fields below.'), dbRow, h('div', { class: 'row' }, field('Password', f.password, id ? 'Leave empty to keep the saved password.' : null), field('Docker container (optional)', f.container))] : null,
       k === 'sqlite' ? field('Database file', f.sqlitePath, 'Full path of the SQLite database file.') : null,
       k === 'command' ? field('Command', f.command, 'Whatever it prints is saved as the backup.') : null,
@@ -3852,7 +3854,7 @@ async function pageSourceForm(id) {
       if (k === 'sqlite') spec.paths = [f.sqlitePath.value.trim()].filter(Boolean);
       if (isDb(k)) Object.assign(spec, { host: f.host.value.trim(), port: num(f.port.value), user: f.user.value.trim(), database: f.database.value.trim(), container: f.container.value.trim() });
       if (k === 'mysql' && f.wpConfig.value.trim()) spec.wpConfig = f.wpConfig.value.trim();
-      if (k === 'postgres') spec.globals = f.globals.cb.checked;
+      if (k === 'postgres' || k === 'mysql') spec.globals = f.globals.cb.checked;
       if (k === 'command') spec.command = f.command.value.trim();
       const secret = {};
       if (isDb(k) && f.password.value) secret.password = f.password.value;

@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Restore onto a replacement server.** On the Restore page, **On server** now applies to every kind of restore, not only to a new folder. Files go back in their original places on the chosen server (Linux and macOS backups onto Linux or macOS, Windows onto Windows), Docker volumes are created there and filled, and a database loads into the database server or container you name on that server. Restoring onto a second server, moving the item there under Edit, and backing up and restore-testing there is covered by a new end-to-end test.
 
+- **Docker apps: every database is dumped as well as copied.** A Docker item now dumps each database in its PostgreSQL, MySQL, MariaDB and MongoDB containers while they run, under `docker/databases/<container>/`, with their users and roles (`globals.sql`, `users.sql`). A copy of a running database's files may not open; a dump loads into any server, and the restore test loads the PostgreSQL ones into a fresh server. A dump that fails raises a "backup incomplete" alert. Turn it off with `"skipDatabases": true`.
+- **MySQL and MariaDB items can save their users and grants** (`mysql/users.sql`), like PostgreSQL's users and roles. It's on for new database items in a container, whose administrator login can read them. If the login can't, the backup is kept and an alert says so, instead of the backup failing.
+
 ### Changed
 
 - **Replacing a database saves the current one first.** Before **Replace the original** loads a backup, the agent dumps the database as it is now, with the same tools and options as a backup, into its data folder (`replaced-databases/`, kept for 7 days). If that copy can't be made, nothing is changed. The job result and log say where the copy is.
