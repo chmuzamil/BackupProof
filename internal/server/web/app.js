@@ -1461,8 +1461,24 @@ async function pageRestore(id) {
     const replaceBox = h('div', { hidden: true }, h('div', { class: 'banner warn' }, sqlite
       ? 'The database file is replaced with the backup. Stop the app that uses it first, or it may keep writing to the old file.'
       : 'Tables in the backup replace the tables in the original database. Anything changed since this backup is lost.'),
+    h('p', { class: 'small muted' }, 'The current database is saved first and kept on the server for 7 days, so this can be undone.'),
     field(`Type “${confirmWord}” to confirm`, confirmName));
     const newBox = h('div', null, field(sqlite ? 'New database file' : 'New database name', target, sqlite ? 'A full path on the server. The original file isn’t touched.' : 'Created on the same database server. The original isn’t touched.'));
+    // Another server: a replacement for a lost one, or a copy to try things on.
+    const liveDB = agents.filter((a) => !a.revoked);
+    const dbAgent = select(liveDB.map((a) => [String(a.id), agentTitle(a)]), String(src.agentId), { name: 'db-server' });
+    const inContainer = !!src.spec.container;
+    const dbWhere = input({ name: 'db-where', code: true, autocomplete: 'off', value: inContainer ? src.spec.container : (src.spec.host || '') });
+    const otherBox = h('div', { hidden: true }, field(inContainer ? 'Container on that server' : 'Database server address on that server', dbWhere,
+      inContainer ? 'The container the database runs in there. Start the app first, so the database server is running.' : 'Leave it as it is if the database runs at the same address there.'));
+    const sameServer = () => Number(dbAgent.value) === src.agentId;
+    dbAgent.addEventListener('change', () => {
+      otherBox.hidden = sameServer() || sqlite;
+      // On a replacement server there is nothing to keep it apart from: use the original name.
+      if (!sameServer() && target.value === defName && orig) target.value = orig;
+      if (sameServer() && target.value === orig) target.value = defName;
+    });
+    const serverBox = liveDB.length > 1 ? h('div', null, field('On server', dbAgent, 'Choose another server to restore onto a replacement for a lost one.'), otherBox) : null;
     const modes = choices([
       { value: 'new', title: sqlite ? 'Restore to a new file' : 'Restore into a new database', desc: 'Safe: check the data before using it.', badge: 'recommended', badgeCls: 'ok' },
       { value: 'replace', title: 'Replace the original', desc: sqlite ? 'Overwrites ' + origWords + '.' : 'Overwrites the tables in ' + origWords + '.' },
@@ -1470,7 +1486,10 @@ async function pageRestore(id) {
     const err = errBox();
     const go = btn('Restore the database', busy(async () => {
       err.textContent = '';
-      const body = { snapshotId: R.snap };
+      const body = { snapshotId: R.snap, agentId: Number(dbAgent.value) };
+      if (!sameServer() && !sqlite && dbWhere.value.trim()) {
+        if (inContainer) body.dbContainer = dbWhere.value.trim(); else body.dbHost = dbWhere.value.trim();
+      }
       if (mode.v === 'replace') {
         if (confirmName.value.trim() !== confirmWord) return fieldError(confirmName, `Type “${confirmWord}” exactly to confirm.`);
         body.dbReplace = true;
@@ -1485,7 +1504,7 @@ async function pageRestore(id) {
     const dl = rp.dumpPath ? h('a', { class: 'btn', href: dumpLink(), onclick: (e) => { e.currentTarget.href = dumpLink(); } }, 'Download the backup file') : null;
     return h('div', null, head,
       card('1. Choose a backup', pointList),
-      card('2. Restore', modes, newBox, replaceBox, err, h('div', { class: 'form-actions start' }, go, dl), out));
+      card('2. Restore', serverBox, modes, newBox, replaceBox, err, h('div', { class: 'form-actions start' }, go, dl), out));
   }
 
   // ---- files
@@ -1531,24 +1550,26 @@ async function pageRestore(id) {
   const live = agents.filter((a) => !a.revoked);
   const agentSel = select(live.map((a) => [String(a.id), agentTitle(a)]), String(src.agentId), { name: 'restore-server' });
   const folder = input({ name: 'restore-folder', code: true, autocomplete: 'off', value: (agents.find((a) => a.id === src.agentId) || {}).os?.startsWith('windows') ? `C:\\Restored\\${src.name}-${yyyymmdd()}` : `/root/restored/${src.name.replace(/[^\w.-]+/g, '-')}-${yyyymmdd()}` });
-  const folderBox = h('div', { hidden: true, class: 'row' }, field('On server', agentSel), field('Folder', folder, 'Files keep their full path inside it, so nothing gets mixed up.'));
+  const folderBox = h('div', { hidden: true }, field('Folder', folder, 'Files keep their full path inside it, so nothing gets mixed up.'));
+  const serverField = live.length > 1 ? field('On server', agentSel, 'Choose another server to put everything back on a replacement for a lost one.') : null;
   const isDocker = src.spec.kind === 'docker';
   const origNote = h('div', { class: 'banner warn' }, isDocker
     ? 'Each volume’s contents are replaced with the backup, exactly as it was, and mounted folders are put back where they came from (files with the same names are replaced). The containers using them are stopped first and started again after. To get back part of a volume, restore to a new folder.'
     : 'Files with the same names are replaced with the backed-up versions. Other files are left alone. Owners and permissions are kept.');
   const whereChoice = choices([
-    isDocker ? { value: 'original', title: 'Put the app’s data back', desc: 'Replace the volumes and mounted folders on ' + (agents.find((a) => a.id === src.agentId) ? agentTitle(agents.find((a) => a.id === src.agentId)) : 'the server') + ' with this backup.' }
-      : { value: 'original', title: 'Where it came from', desc: 'Put files back in their original place on ' + (agents.find((a) => a.id === src.agentId) ? agentTitle(agents.find((a) => a.id === src.agentId)) : 'the server') + '.' },
-    { value: 'folder', title: 'A new folder', desc: 'Restore next to the original, or onto another server.', badge: 'safest', badgeCls: 'ok' },
+    isDocker ? { value: 'original', title: 'Put the app’s data back', desc: 'Replace the volumes and mounted folders on the chosen server with this backup. Volumes that aren’t there yet are created.' }
+      : { value: 'original', title: 'Where it came from', desc: 'Put files back in their original place on the chosen server.' },
+    { value: 'folder', title: 'A new folder', desc: 'Restore next to the original, to look at the files first.', badge: 'safest', badgeCls: 'ok' },
   ], { value: 'original', small: true, label: 'Where to restore', onPick: (v) => { where.v = v; folderBox.hidden = v !== 'folder'; origNote.hidden = v !== 'original'; } });
   const go = btn('Restore', busy(async () => {
-    const body = { snapshotId: R.snap, paths: [...R.picks] };
+    const body = { snapshotId: R.snap, paths: [...R.picks], agentId: Number(agentSel.value) };
+    const onto = body.agentId !== src.agentId ? `On ${agentTitle(live.find((a) => a.id === body.agentId) || {})}: ` : '';
     if (where.v === 'folder') {
       if (!folder.value.trim()) return fieldError(folder, 'Enter the folder to restore into.');
-      body.folder = folder.value.trim(); body.agentId = Number(agentSel.value);
-    } else if (!(await confirmDlg(isDocker
+      body.folder = folder.value.trim();
+    } else if (!(await confirmDlg(onto + (isDocker
       ? `Put ${R.picks.size ? 'the chosen volumes and folders' : 'every volume and mounted folder in this backup'} back? Volumes’ current contents are deleted, files with the same names in mounted folders are replaced, and the containers using them restart.`
-      : `Put ${R.picks.size ? plural(R.picks.size, 'selection') : 'everything in this backup'} back where it came from? Files with the same names are replaced.`, isDocker ? 'Put it back' : 'Restore', { title: 'Restore in place?' }))) return;
+      : `Put ${R.picks.size ? plural(R.picks.size, 'selection') : 'everything in this backup'} back where it came from? Files with the same names are replaced.`), isDocker ? 'Put it back' : 'Restore', { title: 'Restore in place?' }))) return;
     const res = await post(`/sources/${id}/restore`, body);
     fill(out, restoreProgress(res.jobId, 'Restoring'));
   }, 'Starting…'), 'primary');
@@ -1557,7 +1578,7 @@ async function pageRestore(id) {
     card('1. Choose a backup', pointList),
     card('2. Choose files', h('p', { class: 'muted small' }, 'Tick files or folders, or leave everything unticked to restore it all.'), browse),
     card('3. Get them back', h('div', { class: 'form-actions start' }, dl, h('span', { class: 'muted small' }, 'Downloads your selection through the dashboard.')),
-      h('h3', null, 'Or restore on a server'), whereChoice, origNote, folderBox, h('div', { class: 'form-actions start' }, go), out));
+      h('h3', null, 'Or restore on a server'), serverField, whereChoice, origNote, folderBox, h('div', { class: 'form-actions start' }, go), out));
 }
 
 // ---------------------------------------------------------- item detail

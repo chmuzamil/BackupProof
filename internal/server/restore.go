@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -451,10 +452,6 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
-	if _, err := s.attestedRoot(src.ID, req.SnapshotID); err != nil {
-		writeErr(w, 400, err)
-		return
-	}
 	agentID := src.AgentID
 	if req.AgentID != 0 {
 		agentID = req.AgentID
@@ -466,17 +463,26 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Folder = strings.TrimSpace(req.Folder)
 	if req.Folder == "" && agentID != src.AgentID {
-		writeErr(w, 400, errors.New("to restore onto another server, choose a folder on it"))
-		return
+		// Putting files back in their original places on a replacement
+		// server: paths only mean the same thing on the same kind of system.
+		if orig, err := s.store.Agent(src.AgentID); err == nil && windowsOS(orig.OS) != windowsOS(a.OS) {
+			writeErr(w, 400, fmt.Errorf("this backup was made on %s and %s runs %s, so its paths don't fit there: restore to a folder instead", osWords(orig.OS), a.Name, osWords(a.OS)))
+			return
+		}
 	}
 	if req.Folder != "" && !isAbsAnyOS(req.Folder) {
 		writeErr(w, 400, errors.New("give the full path of the folder, such as /root/restored or C:\\Restored"))
+		return
+	}
+	if _, err := s.attestedRoot(src.ID, req.SnapshotID); err != nil {
+		writeErr(w, 400, err)
 		return
 	}
 	for i, p := range req.Paths {
 		req.Paths[i] = strings.Trim(snapshot.CleanPath(p), "/")
 	}
 	req.DBTarget, req.DBReplace = "", false
+	req.DBContainer, req.DBHost, req.DBPort = "", "", 0
 	id, err := s.store.EnqueueJobParams("restore", src.ID, agentID, "manual", req.Restore)
 	if err != nil {
 		writeErr(w, 409, err)
@@ -497,8 +503,25 @@ func (s *Server) handleRestoreDB(w http.ResponseWriter, r *http.Request) {
 	if src == nil {
 		return
 	}
-	var req protocol.Restore
-	if err := readJSON(r, &req); err != nil {
+	var body struct {
+		protocol.Restore
+		AgentID int64 `json:"agentId"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	req := body.Restore
+	agentID := src.AgentID
+	if body.AgentID != 0 {
+		agentID = body.AgentID
+	}
+	a, err := s.store.Agent(agentID)
+	if err != nil || a.Revoked {
+		writeErr(w, 400, errors.New("choose a connected server to restore to"))
+		return
+	}
+	if err := checkDBPlace(&req, src.Spec, agentID != src.AgentID); err != nil {
 		writeErr(w, 400, err)
 		return
 	}
@@ -523,7 +546,7 @@ func (s *Server) handleRestoreDB(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	req.Paths, req.Folder = nil, ""
-	id, err := s.store.EnqueueJobParams("restore-db", src.ID, src.AgentID, "manual", req)
+	id, err := s.store.EnqueueJobParams("restore-db", src.ID, agentID, "manual", req)
 	if err != nil {
 		writeErr(w, 409, err)
 		return
@@ -532,8 +555,13 @@ func (s *Server) handleRestoreDB(w http.ResponseWriter, r *http.Request) {
 	if req.DBReplace {
 		into = "the original database (replacing it)"
 	}
-	s.audit(s.actor(r), "restore-db", fmt.Sprintf("item %q, backup %s → %s, job #%d", src.Name, short(req.SnapshotID), into, id))
-	s.wake(src.AgentID)
+	if req.DBContainer != "" {
+		into += " in container " + req.DBContainer
+	} else if req.DBHost != "" {
+		into += fmt.Sprintf(" on %s:%d", req.DBHost, req.DBPort)
+	}
+	s.audit(s.actor(r), "restore-db", fmt.Sprintf("item %q, backup %s → %s on %q, job #%d", src.Name, short(req.SnapshotID), into, a.Name, id))
+	s.wake(agentID)
 	writeJSON(w, 200, map[string]any{"jobId": id})
 }
 
@@ -553,7 +581,65 @@ func (s *Server) restoreLease(job *Job, lease *protocol.Lease) error {
 	}
 	lease.Restore = &p
 	lease.SnapshotID, lease.ExpectedRoot = p.SnapshotID, root
+	applyDBPlace(&lease.Source, &p)
 	return nil
+}
+
+// applyDBPlace points a database restored on another server at where the
+// database is there.
+func applyDBPlace(spec *source.Spec, p *protocol.Restore) {
+	if p.DBContainer != "" {
+		spec.Container, spec.Host, spec.Port = p.DBContainer, "", 0
+	} else if p.DBHost != "" {
+		spec.Container, spec.Host, spec.Port = "", p.DBHost, p.DBPort
+	}
+}
+
+var dbHostRe = regexp.MustCompile(`^[A-Za-z0-9.:_\[\]-]{1,253}$`)
+
+// checkDBPlace checks where a database restore goes. Another place than the
+// original's container or host is only for another server.
+func checkDBPlace(req *protocol.Restore, spec source.Spec, otherServer bool) error {
+	req.DBContainer, req.DBHost = strings.TrimSpace(req.DBContainer), strings.TrimSpace(req.DBHost)
+	if !otherServer || spec.Kind == "sqlite" {
+		req.DBContainer, req.DBHost, req.DBPort = "", "", 0
+		return nil
+	}
+	if req.DBContainer != "" && req.DBHost != "" {
+		return errors.New("give either the container or the database server's address, not both")
+	}
+	if req.DBContainer != "" && !source.ValidContainerName(req.DBContainer) {
+		return fmt.Errorf("%q isn't a valid container name", req.DBContainer)
+	}
+	if req.DBHost != "" {
+		if !dbHostRe.MatchString(req.DBHost) || strings.HasPrefix(req.DBHost, "-") {
+			return fmt.Errorf("%q isn't a valid database server address", req.DBHost)
+		}
+		if req.DBPort < 0 || req.DBPort > 65535 {
+			return errors.New("the port must be between 1 and 65535")
+		}
+		if req.DBPort == 0 {
+			req.DBPort = spec.Port
+		}
+	}
+	return nil
+}
+
+func windowsOS(os string) bool { return strings.HasPrefix(os, "windows") }
+
+func osWords(os string) string {
+	name, _, _ := strings.Cut(os, "/")
+	switch name {
+	case "windows":
+		return "Windows"
+	case "darwin":
+		return "macOS"
+	case "linux":
+		return "Linux"
+	case "":
+		return "an unknown system"
+	}
+	return name
 }
 
 func pathsWords(p []string) string {

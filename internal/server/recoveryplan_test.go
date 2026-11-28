@@ -139,15 +139,15 @@ func TestPlanSaysWhatIsUntestedAndUnsupported(t *testing.T) {
 	f.item(t, "db", source.Spec{Kind: "postgres", Database: "orders"}, nil)
 	f.item(t, "app", source.Spec{Kind: "docker", Docker: &source.DockerSpec{Project: "app"}}, nil)
 	p := f.plan(t)
-	if it := findItem(t, p, "db"); it.Tested || !strings.Contains(strings.Join(it.NotCovered, " "), "original server") || !strings.Contains(strings.Join(it.CLISteps, " "), "postgres/orders.dump") {
+	if it := findItem(t, p, "db"); it.Tested || !strings.Contains(strings.Join(it.UISteps, " "), "replacement server") || !strings.Contains(strings.Join(it.CLISteps, " "), "postgres/orders.dump") {
 		t.Errorf("database: %+v", it)
 	}
 	if it := findItem(t, p, "app"); !strings.Contains(strings.Join(it.NotCovered, " "), "doesn't recreate Compose files") {
 		t.Errorf("docker: %+v", it)
 	}
 	text := p.markdown()
-	for _, want := range []string{"No backup has passed a restore test", "Database restores from the dashboard go to the original server only", "not Compose files",
-		"undocumented", "If the dashboard is lost too", "backupproof proof list", "DNS and firewall", "You need to confirm"} {
+	for _, want := range []string{"No backup has passed a restore test", "not Compose files",
+		"choose it under On server", "If the dashboard is lost too", "backupproof proof list", "DNS and firewall", "You need to confirm"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("plan is missing %q", want)
 		}

@@ -312,12 +312,27 @@ func (a *Agent) runRestoreDB(ctx context.Context, r *repo.Repo, lease *protocol.
 	if _, err := os.Stat(file); err != nil {
 		return nil, fmt.Errorf("the backup has no %s", dump)
 	}
+	// Replacing is only done once the current data is saved, so a wrong
+	// backup or a half-finished load can be undone.
+	var saved string
+	if p.DBReplace {
+		if saved, err = source.SafetyCopy(ctx, spec, filepath.Join(a.dir, "replaced-databases"), jl.Logf); err != nil {
+			return nil, err
+		}
+	}
 	where, err := source.RestoreDatabase(ctx, spec, file, p.DBTarget, p.DBReplace, jl.Logf)
 	if err != nil {
+		if saved != "" {
+			return nil, fmt.Errorf("%w. The database as it was before is saved in %s", err, saved)
+		}
 		return nil, err
 	}
 	jl.Logf("restored into %s", where)
-	return map[string]any{"into": where, "durationMs": time.Since(start).Milliseconds()}, nil
+	res := map[string]any{"into": where, "durationMs": time.Since(start).Milliseconds()}
+	if saved != "" {
+		res["savedCopy"] = saved
+	}
+	return res, nil
 }
 
 // runCopy copies the backup the server named into the item's second storage.

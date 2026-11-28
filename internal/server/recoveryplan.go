@@ -379,8 +379,8 @@ func planSteps(item *planItem, src Source, r Repository, snap string) {
 	switch src.Spec.Kind {
 	case "postgres", "mysql", "mongodb", "sqlite":
 		dump, _ := source.DumpPath(src.Spec)
-		item.UISteps = []string{open, "Choose a new database next to the original, or replace the original after typing its name."}
-		item.NotCovered = append(item.NotCovered, "A database restore from the dashboard runs on the original server only. For a replacement server, restore the dump to a folder with the command below and load it with the database's own tools.")
+		item.UISteps = []string{open, "Choose a new database next to the original, or replace the original after typing its name: the current database is saved on the server first, for 7 days.",
+			"On a replacement server, choose it under On server, and the container or address the database runs at there. Start the database server first."}
 		if dump == "" || strings.HasSuffix(dump, "/.dump") || strings.HasSuffix(dump, "/.sql") {
 			cli("")
 			item.NotCovered = append(item.NotCovered, "The name of this database is worked out at backup time, so look in the restored folder for its dump.")
@@ -423,13 +423,12 @@ var planDNSAndFirewall = []string{
 }
 
 var planAnotherServer = []string{
-	"Files can be restored onto any connected server from the Restore page: choose A new folder.",
-	"Databases and Docker put-back can't target another server from the Restore page.",
-	"An item's server can be changed under Edit (advanced), which makes new jobs run there. This is undocumented, and has been tested only as far as the dashboard accepting it: a full restore on a new server after moving hasn't been tried. Test it on something unimportant first.",
+	"Connect the new server first (Servers → Connect a server). On each item's Restore page, choose it under On server.",
+	"Files go back in their original places there (Linux and macOS backups onto Linux or macOS, Windows onto Windows). Docker volumes are created and filled. Databases load into the database server or container you name there.",
+	"Then move each item to the new server under Edit (advanced), so its backups and restore tests run there. Restoring onto a second server, moving the item, and backing up and restore-testing there is covered by BackupProof's own tests.",
 }
 
 var planKnownGaps = []string{
-	"Database restores from the dashboard go to the original server only.",
 	"Docker put-back restores volumes and mounted folders, not Compose files.",
 	"Passing a restore test shows the data can be restored. Unless the item's app test is on and passed, it doesn't show the app works.",
 	"BackupProof doesn't configure DNS, firewalls, certificates or the operating system of a replacement server.",

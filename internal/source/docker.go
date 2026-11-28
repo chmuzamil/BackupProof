@@ -645,3 +645,6 @@ func writeTar(w io.Writer, dir string, owners map[string]Owner) error {
 	}
 	return tw.Close()
 }
+
+// ValidContainerName reports whether name can be a Docker container's name.
+func ValidContainerName(name string) bool { return dockerNameRe.MatchString(name) }

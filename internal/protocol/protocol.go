@@ -106,6 +106,11 @@ type Restore struct {
 	// Databases: a new database name (or SQLite file path), or replace the original.
 	DBTarget  string `json:"dbTarget,omitempty"`
 	DBReplace bool   `json:"dbReplace,omitempty"`
+	// On another server, where its database is, when that differs from the
+	// original: a container, or a host and port.
+	DBContainer string `json:"dbContainer,omitempty"`
+	DBHost      string `json:"dbHost,omitempty"`
+	DBPort      int    `json:"dbPort,omitempty"`
 }
 
 type LogRequest struct {

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Restore onto a replacement server.** On the Restore page, **On server** now applies to every kind of restore, not only to a new folder. Files go back in their original places on the chosen server (Linux and macOS backups onto Linux or macOS, Windows onto Windows), Docker volumes are created there and filled, and a database loads into the database server or container you name on that server. Restoring onto a second server, moving the item there under Edit, and backing up and restore-testing there is covered by a new end-to-end test.
+
+### Changed
+
+- **Replacing a database saves the current one first.** Before **Replace the original** loads a backup, the agent dumps the database as it is now, with the same tools and options as a backup, into its data folder (`replaced-databases/`, kept for 7 days). If that copy can't be made, nothing is changed. The job result and log say where the copy is.
+
 ## [0.6.1] - 2026-11-28
 
 ### Fixed
