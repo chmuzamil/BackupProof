@@ -42,6 +42,9 @@ func needLinuxDocker(t *testing.T) {
 	}
 }
 
+// waitExec waits until a command succeeds. Database images start a server
+// only on a socket while they set up, then restart it: wait over TCP, which
+// only the real server listens on.
 func waitExec(t *testing.T, ctr string, args ...string) {
 	t.Helper()
 	deadline := time.Now().Add(90 * time.Second)
@@ -80,11 +83,11 @@ func TestDockerAppDatabasesDumped(t *testing.T) {
 			t.Fatalf("docker %v: %v\n%s", args, err, out)
 		}
 	}
-	waitExec(t, pg, "psql", "-U", "postgres", "-Atc", "select 1")
+	waitExec(t, pg, "psql", "-h", "127.0.0.1", "-U", "postgres", "-Atc", "select 1")
 	dexec(t, pg, "psql", "-U", "postgres", "-c", "CREATE ROLE shop LOGIN PASSWORD 'x'")
 	dexec(t, pg, "psql", "-U", "postgres", "-c", "CREATE DATABASE orders OWNER shop")
 	dexec(t, pg, "psql", "-U", "postgres", "-d", "orders", "-c", "CREATE TABLE o(id int); INSERT INTO o VALUES (1),(2)")
-	waitExec(t, my, "mariadb", "-uroot", "-proot-pw-for-test", "-e", "select 1")
+	waitExec(t, my, "mariadb", "-h127.0.0.1", "--protocol=tcp", "-uroot", "-proot-pw-for-test", "-e", "select 1")
 	dexec(t, my, "mariadb", "-uroot", "-proot-pw-for-test", "app", "-e", "CREATE TABLE t(id int); INSERT INTO t VALUES (7)")
 
 	dir := t.TempDir()
