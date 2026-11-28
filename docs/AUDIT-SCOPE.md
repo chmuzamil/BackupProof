@@ -45,7 +45,8 @@ change backup data?
 - Parsing of every object read from storage: config, key files, chunks, pack
   trailers and headers, index files, snapshots and file lists.
 - Restore path handling.
-- Prune (mark, then delete after a grace time) and the v1 to v2 upgrade.
+- Prune (mark, then delete after a grace time), including chunks kept under
+  `data/` in storage made before 0.4.
 - Range reads in each backend.
 
 **Question:** can a hostile storage crash, exhaust or mislead a server that
@@ -134,7 +135,7 @@ the last one it cosigned?
   - `go test ./...`;
   - fuzz targets (`go test -fuzz`; the CI fuzz job lists them in
     `.github/workflows/test.yml`);
-  - compatibility fixtures from every release since 0.2.0 under
+  - compatibility fixtures from earlier releases under
     `internal/*/testdata/compat`;
   - the browser verifier check, `scripts/verify-wasm-test.mjs`;
   - the WordPress app-test check, `BP_WORDPRESS_TEST=1`.

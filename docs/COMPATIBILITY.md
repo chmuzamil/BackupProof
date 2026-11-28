@@ -1,20 +1,21 @@
 # Compatibility
 
 Every proof made by BackupProof 0.2.0 or later keeps verifying with newer
-versions, and every storage written by 0.2.0 or later keeps restoring. CI
+versions, and every storage written by 0.4.0 or later keeps restoring. CI
 checks both on every change against proofs and storage made by each release.
 If a proof format has to change, the new one gets a new version and the old one
-stays supported. If the storage format has to change, newer versions keep
-reading the old one, and moving to the new one is a separate step you run.
+stays supported. A storage written by a release keeps working with every later
+one.
 
 ## Storage
 
-The storage format is versioned: v1 from 0.2.0, v2 (packs and an index) from
-0.4.0; see the README. Every version reads both, and `backupproof upgrade`
-moves v1 storage to v2 in place. Versions before 0.4 can't read v2, so the
-dashboard creates v2 storage, and offers the upgrade, only when every server
-using it runs 0.4 or later. Storage written by any release from 0.2.0 on must,
-with the current version:
+Storage uses format v2 (packs and an index; see the README), from 0.4.0 on.
+Storage that 0.3 or earlier wrote in format v1 has to be moved to v2 with
+`backupproof upgrade` from 0.8 first; this version says so and stops. Storage
+moved that way keeps its old chunks as objects of their own under `data/`,
+which this version still reads, checks and prunes. Storage written by any
+release from 0.4.0 on, and storage moved from v1, must, with the current
+version:
 
 - open with its password;
 - restore every backup in it byte for byte, with the restored files matching
@@ -76,8 +77,10 @@ timestamp and the evidence pack.
 `internal/repo/testdata/compat/<tag>/` holds a storage written by that
 release's own command-line tool: two backups of a small folder, the second
 after one file was added, one edited and one left alone, so it has reused
-chunks too. `TestStorageFromEarlierReleasesStillRestores` restores both,
-checks every chunk and adds a backup with the current code, on a copy.
+chunks too. `v0.2.0-upgraded` and `v0.3.0-upgraded` are v1 storage from those
+releases moved to v2 by 0.8. `TestStorageFromEarlierReleasesStillRestores`
+restores both backups, checks every chunk and adds a backup with the current
+code, on a copy.
 
 The fixtures are made in CI, not on a developer's machine. The `compat-fixtures`
 workflow renames its runner to `compat-fixtures` and builds each tag with its

@@ -29,32 +29,6 @@ One static binary is the dashboard server, the agent for each protected server, 
   <a href="https://github.com/chmuzamil/BackupProof/releases/latest"><b>Download</b></a>
 </p>
 
-## New in 0.8
-
-- **Servers keep backing up while the dashboard is down**, and report the signed backups when it's back.
-- **Restore tests use a database image that matches the original**, so databases using PostGIS, TimescaleDB or pgvector, and older MongoDB versions, are really tested.
-
-## New in 0.7: recover anywhere
-
-- **Restore onto a replacement server.** Files go back in their original places on the server you choose, Docker volumes are created there, and databases load into the database server or container you name there. Then move the item to that server and its backups carry on.
-- **Docker apps can be set up again on a new server.** Backups now hold the Compose project folder (Compose files, `.env`, secret files, Dockerfiles) and the images built on the server. **Also set the app up** puts them back, and every database in the app's containers is also saved as a dump, with its users.
-- **Server settings items** save a Linux server's firewall rules, packages, services, cron jobs and `/etc`, with a script that applies them to a fresh server.
-- **Replacing a database saves the current one first**, so it can be undone.
-- **Object Lock keeps old data locked** while new backups still use it.
-- **More of each file is kept:** setuid bits, owner names and, on Linux, ACLs and other extended attributes.
-- **`backupproof agent set-server`** moves a server to the dashboard's new address once the dashboard proves its key.
-- **The home page reminds you** to back up the dashboard and to save each storage's recovery kit.
-
-## New in 0.5 and 0.6
-
-- **Check a proof in your browser** at [backupproof.dev/verify](https://backupproof.dev/verify/). The same verifier as the CLI, compiled to WebAssembly, runs on your own computer; nothing is uploaded.
-- **Transparency log and witnesses.** The proof ledger is published as a C2SP transparency log. Witnesses on other machines cosign it, so the dashboard can't quietly rewrite its history. You get an alert if a witness stops cosigning.
-- **App tests follow redirects, including to HTTPS,** so sites that force HTTPS can be tested.
-- **WordPress template v3** with options for a moved sign-in page, a REST API that's off, and HTTPS. It's tested against real WordPress in four setups.
-- **Short server sessions.** Servers prove they hold their key to get 15-minute sessions, so a copied token is useless.
-- **Safer storage upgrade.** An interrupted v1 to v2 upgrade can simply be run again.
-- **[Threat model](docs/THREAT-MODEL.md) and [audit scope](docs/AUDIT-SCOPE.md)** for security reviewers.
-
 ## Demo
 
 **Try the dashboard:** [demo.backupproof.dev](https://demo.backupproof.dev), username `demo`, password `backupproof-demo`. It protects a made-up bakery (website, documents and an order database) with real scheduled backups, restore tests and signed proofs. The account is read-only and the demo is rebuilt with fresh made-up data every day.
@@ -141,9 +115,8 @@ You can also change the address later under **Settings**. Options always go afte
 | `--listen ADDR` | `-Listen ADDR` | Address and port to listen on (default `0.0.0.0:8420`; `127.0.0.1:8420` with `--domain`) |
 | `--version vX.Y.Z` | `-Version vX.Y.Z` | Install a specific release |
 | `--uninstall` | `-Uninstall` | Remove the service and program; your data is kept |
-| `--allow-unsigned` | | Install a release from before signing began (0.2.19 and earlier), checked against its checksums only |
 
-Re-running the installer upgrades BackupProof in place and keeps your data. On Linux and macOS it also keeps the address and listen settings, so you don't need to repeat the options.
+Re-running the installer installs the newest release in place and keeps your data. On Linux and macOS it also keeps the address and listen settings, so you don't need to repeat the options.
 
 ### Uninstall
 
@@ -212,11 +185,11 @@ S3 with Object Lock: `--repo 's3://bucket/vault?endpoint=https://s3.eu-central-0
 
 | | |
 |---|---|
-| **Backs up** | File trees, PostgreSQL, MySQL/MariaDB, MongoDB, SQLite, **Docker apps and volumes** (a Compose project or a single container: its volumes, the folders mounted into it, container settings and Compose files, optionally stopping the containers while copying), or any command's output. Database logins are read from Docker containers and WordPress `wp-config.php` on the server itself. |
-| **Restores** | From the dashboard: pick a signed backup, browse its files, **download a selection as a zip**, or restore on a server: back where it came from (owners and permissions kept), into a new folder, or onto another server. Databases restore into a new database or replace the original. Docker volumes are put back exactly, and mounted folders where they came from. |
+| **Backs up** | File trees, PostgreSQL, MySQL/MariaDB, MongoDB, SQLite, **Docker apps and volumes** (a Compose project or a single container: its volumes, the folders mounted into it, container settings, the Compose project folder and the images built on the server, optionally stopping the containers while copying; every database in the app's containers is also saved as a dump, with its users), a Linux server's **settings** (firewall rules, packages, services, cron jobs, `/etc`), or any command's output. Files keep setuid bits, owner names and, on Linux, ACLs and extended attributes. Database logins are read from Docker containers and WordPress `wp-config.php` on the server itself. |
+| **Restores** | From the dashboard: pick a signed backup, browse its files, **download a selection as a zip**, or restore on a server: back where it came from (owners and permissions kept), into a new folder, or **onto a replacement server**. Databases restore into a new database or replace the original, which is saved first so it can be undone. Docker volumes are put back exactly, mounted folders where they came from, and **Also set the app up** puts a Docker app's project folder and images back on a new server. `backupproof agent set-server` moves a server to the dashboard's new address. |
 | **Stores** | An encrypted, deduplicating, content-addressed repository on a local disk, any S3-compatible service (with optional **S3 Object Lock**), or SFTP with a pinned host key. A **second copy** of every backup can go to another storage (3-2-1), with its own signed proof. Weekly **health checks** re-read a sample of the stored data and chart each storage's size. |
 | **Proves** | Scheduled **restore tests** restore a backup into an empty folder or a `--network none` database container, in an image matching the original: the container's own image, one with its extensions (PostGIS, TimescaleDB, pgvector), or the same MongoDB version. Checks per data type:<br>• All data: the restored bytes must reproduce the snapshot's Merkle root.<br>• PostgreSQL: `amcheck` with `heapallindexed`.<br>• MySQL/MariaDB: `CHECK TABLE`.<br>• MongoDB: `validate(full)`.<br>• SQLite: `integrity_check`.<br>• Databases: row counts reconciled against counts captured at backup time.<br>• PostgreSQL dumps found inside file backups are loaded into a test database.<br>• Your own SQL assertions and commands. |
-| **Attests** | Each backup and restore test, pass *or fail*, becomes an [in-toto](https://in-toto.io) statement in a DSSE envelope, signed with the agent's Ed25519 key. It is optionally timestamped by an RFC 3161 TSA and appended to a hash-chained ledger with signed checkpoints, published as a **transparency log** that **witnesses** on other machines cosign. |
+| **Attests** | Each backup and restore test, pass *or fail*, becomes an [in-toto](https://in-toto.io) statement in a DSSE envelope, signed with the agent's Ed25519 key. It is optionally timestamped by an RFC 3161 TSA and appended to a hash-chained ledger with signed checkpoints, published as a **transparency log** that **witnesses** on other machines cosign. Anyone can [check a proof in the browser](https://backupproof.dev/verify/), without uploading it. |
 | **Keeps going** | If the dashboard is down when a backup is due, the server runs it itself and reports the signed backup when the dashboard is back. |
 | **Watches** | A dead-man's-switch watchdog alerts on what *didn't* happen: overdue backups, stale proofs and silent servers, and again when it's fixed. Alerts go to email, Slack, Discord, Mattermost, **Microsoft Teams, Telegram, ntfy, Gotify, Pushover and PagerDuty** (incidents resolve automatically), plus a **weekly summary email**. The server can ping an external heartbeat URL. |
 | **Controls** | Per-server **upload and download speed limits**, a **time window** for scheduled jobs, and **parallel transfers** that adapt to the link (4–32 at once, within a memory cap). **Two-factor sign-in** (authenticator app, recovery codes), **API tokens** for scripts, and an **Activity** page listing who did what. |
@@ -379,15 +352,15 @@ backupproof proof verify-pack evidence.json --key …
 
 Or check a bundle in the browser at [backupproof.dev/verify](https://backupproof.dev/verify/): the same verifier, compiled to WebAssembly, running on your computer.
 
-## Repository format (v2)
+## Repository format
 
 | Object | Contents |
 |---|---|
 | `config` | Format, version, repository ID, chunker parameters (plaintext, no secrets). |
 | `keys/<id>` | Password slots. Argon2id (t=3, 64 MiB, p=4) derives a KEK, which wraps random master keys with XChaCha20-Poly1305. Add a break-glass slot with `key-add`. |
-| `packs/<id[:2]>/<id>` | v2: chunks from FastCDC (512 KiB / 1 MiB / 8 MiB, gear table derived from a secret seed), about 16 MB of them per pack. Each chunk is zstd-compressed and sealed with XChaCha20-Poly1305 (random 192-bit nonce, AAD = `data/<chunk ID>`). The chunk ID is BLAKE3 keyed by a MAC key over the plaintext and is re-checked on every read. A pack ends with a sealed list of its chunks and their offsets, and is named by the keyed hash of all its bytes. |
-| `index/<id>` | v2: encrypted lists of which pack holds each chunk, one per backup; prune folds them into one. Cached locally. |
-| `data/<id[:2]>/<id>` | v1: one sealed chunk per object, as above. Storage upgraded from v1 keeps these where they are, listed in the index. |
+| `packs/<id[:2]>/<id>` | Chunks from FastCDC (512 KiB / 1 MiB / 8 MiB, gear table derived from a secret seed), about 16 MB of them per pack. Each chunk is zstd-compressed and sealed with XChaCha20-Poly1305 (random 192-bit nonce, AAD = `data/<chunk ID>`). The chunk ID is BLAKE3 keyed by a MAC key over the plaintext and is re-checked on every read. A pack ends with a sealed list of its chunks and their offsets, and is named by the keyed hash of all its bytes. |
+| `index/<id>` | Encrypted lists of which pack holds each chunk, one per backup; prune folds them into one. Cached locally. |
+| `data/<id[:2]>/<id>` | Only in storage made before 0.4: one sealed chunk per object, as above, listed in the index. |
 | `snapshots/<id>` | Encrypted snapshot record: source, host, time, Merkle root, stats, database metadata, and the IDs of the chunked manifest. |
 | `proofs/<digest>.json` | Signed attestations (public; they contain hashes and counts, never file names or data). |
 
@@ -430,7 +403,7 @@ Cloud storage sometimes refuses a request for a while (HTTP 500 or 503). BackupP
 ## Security model
 
 - **Secrets at rest.** Repository passwords, storage and database credentials are encrypted in the dashboard database with a 256-bit key (`secret.key` or `BP_SECRET_KEY`). They are sent only to the agent holding the job lease.
-- **Agents.** Each agent has its own Ed25519 attestation key and a long-lived token, stored hashed. From 0.5 an agent signs a challenge with its key to get a 15-minute session, renewed before it ends, and after its first session the long-lived token alone is refused, so a stolen token is useless without the key. The server checks every attestation's signature against the enrolled key, and that it describes the leased job's item, before ledgering it.
+- **Agents.** Each agent has its own Ed25519 attestation key and a long-lived token, stored hashed. The agent signs a challenge with its key to get a 15-minute session, renewed before it ends; the long-lived token alone is only good for starting a session, so a stolen token is useless without the key. The server checks every attestation's signature against the enrolled key, and that it describes the leased job's item, before ledgering it.
 - **Transparency log and witnesses.** The ledger is published as a C2SP transparency log (`/log/`, private unless you make it public; it holds only entry hashes). Witnesses you run elsewhere with `backupproof witness` cosign each checkpoint only if it extends the last one they saw, so the dashboard can't rewrite or fork its history without them refusing. `backupproof proof verify-log` checks the signatures, cosignatures, consistency with an earlier checkpoint, and that a proof is in the log.
 - **Accounts.** Argon2id password hashes, HttpOnly `SameSite=Strict` session cookies and CSRF tokens, optional two-factor sign-in (TOTP, with one-time recovery codes; a code can't be used twice). Changing a password needs the current one. Roles are admin, operator and auditor (read-only plus evidence). Anything that could give control of a server or show the contents of backed-up files is admin-only: restores, browsing and downloading backups, adding storage and choosing second copies, commands and hooks, custom restore-test commands, moving an item to another server, connecting servers, on-the-fly rclone remotes and previewing old backups. Every action, including sign-ins, is written to the same ledger as the proofs and shown on the Activity page.
 - **API tokens.** Stored hashed, shown once, optionally expiring; a token never has more rights than its owner and can't manage people, tokens or two-factor sign-in.
@@ -451,7 +424,6 @@ What BackupProof doesn't do yet, or does with a limit worth knowing:
 
 - **Database restore tests** load the database into memory when it is up to about 1 GB loaded (4 GB container limit), and onto a throwaway disk volume when larger (2 GB limit). A database needing more memory than that fails its restore test with a message saying the test ran out of room; raise **Database test memory** for that item.
 - **Every restore test downloads the whole newest backup.** From storage that charges for downloads (Amazon S3, Google Cloud Storage) that costs money each time; each item's page shows the estimate. Run tests on a server next to the storage, test less often, or use storage with free downloads.
-- **Very large storage** in format v1 lists every chunk before each backup (1,000 list requests at a million chunks). Format v2, the default for new storage from 0.4, reads a small index instead; upgrade older storage under **Storage**.
 - **App tests** check up to 11 addresses of the restored app over HTTP. They can't sign in or click through it.
 - **Recovering a lost dashboard** needs its own backup turned on (**Settings → Dashboard backup**). Without it, backups still restore from the command line, but accounts, items, schedules and the proof history are gone.
 - **Databases** are backed up as logical dumps. Point-in-time recovery and physical backups aren't supported yet.

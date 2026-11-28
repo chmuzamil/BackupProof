@@ -31,9 +31,7 @@ minisign -Vm SHA256SUMS -P <key>
 ```
 
 `install.sh` does both checks itself, using minisign or, if it isn't
-installed, OpenSSL. It stops if the signature is missing or wrong. To install a
-release from before signing began, pass `--allow-unsigned`; the checksums are
-still checked. `install.ps1` checks the signature when minisign is installed,
+installed, OpenSSL. It stops if the signature is missing or wrong. `install.ps1` checks the signature when minisign is installed,
 and otherwise warns that it checked the checksums only, because Windows has no
 built-in Ed25519 check.
 

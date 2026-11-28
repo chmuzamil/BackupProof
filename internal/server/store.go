@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -100,7 +102,12 @@ func OpenStore(dataDir string, secret []byte) (*Store, error) {
 	}
 	db.SetMaxOpenConns(8)
 	if _, err := db.Exec(schema); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
+		db.Close()
+		return nil, fmt.Errorf("setting up the database: %w", err)
+	}
+	if err := checkColumns(db); err != nil {
+		db.Close()
+		return nil, err
 	}
 	st := &Store{db: db, secret: secret}
 	if err := st.checkTlog(); err != nil {
@@ -108,6 +115,56 @@ func OpenStore(dataDir string, secret []byte) (*Store, error) {
 		return nil, err
 	}
 	return st, nil
+}
+
+// checkColumns refuses a database from a version too old to have every
+// column of the schema (before 0.8), rather than failing on a missing column
+// later.
+func checkColumns(db *sql.DB) error {
+	want, err := sql.Open("sqlite", "file::memory:")
+	if err != nil {
+		return err
+	}
+	defer want.Close()
+	want.SetMaxOpenConns(1)
+	if _, err := want.Exec(schema); err != nil {
+		return err
+	}
+	columns := func(d *sql.DB) (map[string]bool, error) {
+		rows, err := d.Query(`SELECT m.name || '.' || p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type='table'`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := map[string]bool{}
+		for rows.Next() {
+			var c string
+			if err := rows.Scan(&c); err != nil {
+				return nil, err
+			}
+			out[c] = true
+		}
+		return out, rows.Err()
+	}
+	need, err := columns(want)
+	if err != nil {
+		return err
+	}
+	have, err := columns(db)
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for c := range need {
+		if !have[c] {
+			missing = append(missing, c)
+		}
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return fmt.Errorf("this dashboard database is from a version older than 0.8 (it has no %s): install BackupProof 0.8 first, start it once, then install this version", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

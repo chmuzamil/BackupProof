@@ -30,7 +30,7 @@ back a signed statement of what it did.
 |---|---|---|
 | **The storage provider**, or anyone with read or write access to the storage | Read, change, delete, replay or roll back any object | Read backup contents or file names; change a backup without a check or restore noticing; make a restore test pass on data that isn't the backup; crash a server that opens the storage |
 | **Someone on the network** between an agent and the dashboard or storage | Watch and change traffic, if TLS fails | Anything, while TLS holds: every connection is HTTPS (or SSH for SFTP) |
-| **A stolen agent token** | Use it from anywhere | From an agent's first session (0.5 on), do anything without that agent's signing key |
+| **A stolen agent token** | Use it from anywhere | Do anything without that agent's signing key |
 | **A compromised agent** | Everything that agent can: its own leases, so its items' storage passwords and data | Get another agent's jobs or secrets; sign proofs as another agent; make the dashboard trust a snapshot it planted in shared storage |
 | **A restored backup**, or the app started from it in an app test | Contain anything, including hostile files and code | Write outside the restore folder; reach the network or the server it's tested on; run with privileges |
 | **A dashboard account** | What its role allows (viewer, auditor, operator, admin) | More than its role; a viewer or auditor changing anything |
@@ -51,7 +51,7 @@ or app you choose for an app test.
   Argon2id (default 3 rounds, 64 MiB, 4 threads, a random salt) to make a
   key-encryption key. That key wraps the master keys with XChaCha20-Poly1305.
 - The key derivation settings come from the key file, so they are bounded: 1 to
-  16 rounds, 8 MiB to 1 GiB and 1 to 16 threads (0.4). A planted key file
+  16 rounds, 8 MiB to 1 GiB and 1 to 16 threads. A planted key file
   can't crash or exhaust a server that opens the storage.
 - Every object is compressed with zstd, then sealed with XChaCha20-Poly1305
   under a random 192-bit nonce. Its associated data is the object's kind and
@@ -83,14 +83,13 @@ within one storage, so two storages can't be compared.
 
 - `config` (format version, ID, chunker settings), `keys/`, `snapshots/`
   (encrypted backup records), `proofs/` (public signed statements).
-- v1: `data/`, one chunk per object.
-- v2 (0.4 on): `packs/` of about 16 MB, each ending with its own sealed list
-  of contents, plus `index/` files listing where chunks are. Index files are
-  cached locally (`BP_CACHE_DIR`).
+- `packs/` of about 16 MB, each ending with its own sealed list of contents,
+  plus `index/` files listing where chunks are. Index files are cached
+  locally (`BP_CACHE_DIR`). Storage made before 0.4 and moved to this format
+  keeps its old chunks as objects of their own under `data/`, listed in the
+  index.
 - Prune marks first and deletes later, with a grace time, because storage has
   no locks.
-- `backupproof upgrade` writes the index first and the format version last. A
-  re-run deletes leftover index files that are cut off or stale (0.5.1).
 - Every file restored is checked against the backup's **content root**: an
   RFC 6962-style Merkle tree of BLAKE3 file hashes
   (`internal/snapshot/merkle.go`).
@@ -136,7 +135,7 @@ within one storage, so two storages can't be compared.
 4. **Checkpoints.** The dashboard signs the ledger head with its key.
    Optionally, an RFC 3161 timestamp authority stamps a statement or
    checkpoint, so it can't be backdated.
-5. **Transparency log** (0.5). Ledger entry hashes also form a C2SP
+5. **Transparency log**. Ledger entry hashes also form a C2SP
    tlog-tiles log at `/log/`, with signed-note checkpoints. Witnesses cosign
    them (section 5).
 6. **Verification.** `proof verify` checks one bundle: the signature, the
@@ -172,23 +171,22 @@ within one storage, so two storages can't be compared.
 - **Enrollment.** A single-use code, valid for an hour, created by an admin.
   The agent sends its new Ed25519 public key and receives a long-lived token,
   which the dashboard stores hashed.
-- **Sessions** (0.5; 15 minutes from 0.5.1).
+- **Sessions** (15 minutes).
   - The agent signs `backupproof-agent-session/v1\n<id>\n<unix time>\n` with
     its key. The dashboard accepts a time within 5 minutes and returns a
     random session token, stored hashed.
-  - After an agent's first session, its long-lived token is accepted only to
-    start a session.
+  - The long-lived token is accepted only to start a session.
   - Revoking an agent ends its sessions.
 - **Routes:** `enroll`, `session`, `identify`, `poll`, `jobs/{id}/log`,
   `jobs/{id}/attest`, `jobs/{id}/finish`. Each one after `identify` checks that
   the job is leased to the calling agent.
-- **Moving to a new dashboard address** (0.7, `backupproof agent set-server`).
+- **Moving to a new dashboard address** (`backupproof agent set-server`).
   The agent sends `identify` a random 32-byte challenge, without its token, and
   switches only if it comes back signed with the dashboard key it enrolled
   with. The signed message starts with `backupproof-dashboard-identity/v1`,
   which no log checkpoint (whose first line ends in `/log`) or DSSE envelope
   can start with, so the open route can't be used to sign either.
-- **Restores onto another server** (0.7) are an administrator's choice and are
+- **Restores onto another server** are an administrator's choice and are
   audited. The lease then goes to that server, with the item's storage and
   database secrets. Setuid and setgid bits and extended attributes (ACLs,
   capabilities) are only put back with the file's original owner, so a restore
@@ -209,14 +207,12 @@ within one storage, so two storages can't be compared.
 - A lease contains storage secrets in plaintext, protected by TLS. An agent
   that has been compromised receives them for every job it runs, and for
   restores an administrator sends to it.
-- So that backups go on while the dashboard is down (0.8), each agent holds
+- So that backups go on while the dashboard is down, each agent holds
   its own items' backup settings, storage passwords included, in memory
   between jobs, refreshed every 10 minutes. They're never written to disk;
   what a backup run on its own leaves on disk until it's reported is its log,
   outcome and signed proofs. The dashboard checks those proofs as it checks
   any job's, so an agent can't report a backup of an item that isn't its own.
-- An agent older than 0.5 has no sessions: its long-lived token alone
-  authenticates it.
 - Session requests are bound to a time window, not a one-use challenge. A
   captured signed request can be replayed within 5 minutes, but only together
   with the long-lived token, and it only gets a session for that same agent.
@@ -235,7 +231,7 @@ within one storage, so two storages can't be compared.
 - Its private key is `witness.key` (mode 0600) in its data folder.
 - The dashboard asks every configured witness at most once a minute while the
   log has grown. It raises `witness-failed` after 15 minutes of failures and
-  serves `/healthz/witnesses` for monitors (0.5.1).
+  serves `/healthz/witnesses` for monitors.
 
 **Residual risks**
 

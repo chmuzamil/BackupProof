@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+A simpler BackupProof for new installations: what was only there to move older installations forward is gone.
+
+### Removed
+
+- **Storage format v1.** New storage has always been v2 since 0.4; v1 can no longer be read or written. Storage still in v1 says so when opened: move it to v2 with `backupproof upgrade` from 0.8 first. Storage moved from v1 earlier keeps working, including its old chunks under `data/`.
+- **`backupproof upgrade`, `init --format` and the "Upgrade to v2" button** on the Storage page.
+- **The long-lived server token outside starting a session.** Every server has used sessions since 0.5; the token alone is now refused everywhere else, for every server.
+- **`--allow-unsigned`** in the installer, for releases up to 0.2.19. A release without a valid signature isn't installed.
+- **Support for dashboard databases from before 0.8.** The database schema is now one definition instead of a chain of additions. Upgrade an older dashboard to 0.8 first.
+
+### Changed
+
+- **The dashboard won't start if its transparency log and ledger differ in size,** which only happens if the database was changed by hand. Before, it filled the log in from the ledger.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added

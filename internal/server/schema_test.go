@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -77,5 +78,34 @@ func TestDatabaseFrom08HasTheCurrentSchema(t *testing.T) {
 		if _, ok := want[tbl]; !ok {
 			t.Errorf("0.8 has table %s, a new database doesn't", tbl)
 		}
+	}
+}
+
+// A database from before 0.8, missing a column, is refused with a message
+// saying what to do, instead of failing later.
+func TestOlderDatabaseIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, "backupproof.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := os.ReadFile(filepath.Join("testdata", "schema-0.8.0.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(string(ddl)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec("ALTER TABLE alerts DROP COLUMN reminded"); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	st, err := OpenStore(dir, make([]byte, 32))
+	if err == nil {
+		st.Close()
+		t.Fatal("opened a database without alerts.reminded")
+	}
+	if !strings.Contains(err.Error(), "alerts.reminded") || !strings.Contains(err.Error(), "0.8") {
+		t.Errorf("error: %v", err)
 	}
 }
