@@ -1,0 +1,11 @@
+{
+  "format": "backupproof-repo",
+  "version": 2,
+  "id": "2c22d8bbc65aa88f754e1e6c824a1bd1",
+  "created": "2026-11-28T17:31:34.618991101Z",
+  "chunker": {
+    "Min": 524288,
+    "Avg": 1048576,
+    "Max": 8388608
+  }
+}
