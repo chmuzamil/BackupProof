@@ -127,7 +127,7 @@ func Run(ctx context.Context, rp *repo.Repo, s snapshot.WithID, spec source.Spec
 			return fmt.Sprintf("Merkle root of %d restored entries matches the snapshot (%s…)", n, root[:16]), nil
 		})
 		switch spec.Kind {
-		case "files", "command", "import", "docker":
+		case "files", "command", "import", "docker", "system":
 			filesChecks(ctx, r, dir, spec)
 			dumpChecks(ctx, r, dir, spec)
 		case "sqlite":

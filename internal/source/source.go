@@ -144,6 +144,7 @@ func (s Spec) Validate() error {
 		if s.Command == "" {
 			return errors.New("command source needs a command")
 		}
+	case "system":
 	case "docker":
 		if err := s.Docker.validate(); err != nil {
 			return err
@@ -230,6 +231,8 @@ func capture(ctx context.Context, s Spec, b *engine.Builder, log engine.Logger) 
 		return backupSQLite(ctx, s, b, log)
 	case "docker":
 		return backupDocker(ctx, s, b, log)
+	case "system":
+		return backupSystem(ctx, b, log)
 	case "command":
 		log("running command source")
 		cmd := shellCmd(ctx, s.Command)

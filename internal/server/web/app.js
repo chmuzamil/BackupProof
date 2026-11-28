@@ -277,6 +277,7 @@ function kindInfo(spec) {
   if (k === 'sqlite') return { label: 'SQLite database file', icon: 'db' };
   if (k === 'import') return { label: 'Imported backups', icon: 'import' };
   if (k === 'command') return { label: 'Output of a command', icon: 'sliders' };
+  if (k === 'system') return { label: 'Server settings', icon: 'server' };
   if (k === 'docker') return { label: spec.docker && spec.docker.project ? 'Docker app' : spec.docker && (spec.docker.containers || []).length ? 'Docker container' : 'Docker volumes', icon: 'box' };
   return { label: k || 'Unknown', icon: 'box' };
 }
@@ -2617,6 +2618,7 @@ async function pageProtect() {
       const v = [...(W.dockerVols || [])];
       return v.length ? 'Docker volumes: ' + (v.length > 2 ? `${v[0]}, ${v[1]} and ${v.length - 2} more` : joinWords(v)) : '';
     }
+    if (W.what === 'system') return 'Server settings: ' + (agent().hostname || agent().name || 'this server');
     if (W.what === 'database') {
       const o = dbOpt();
       if (!o) return '';
@@ -2655,6 +2657,10 @@ async function pageProtect() {
       else if (W.dockerApp) docker.project = W.dockerApp;
       else docker.volumes = vols;
       return [{ name, spec: { kind: 'docker', docker } }];
+    }
+    if (W.what === 'system') {
+      if (!(agent().os || '').startsWith('linux')) throw new Error('Server settings can only be saved on Linux servers.');
+      return [{ name, spec: { kind: 'system' } }];
     }
     if (W.what === 'database') {
       const o = dbOpt();
@@ -2818,10 +2824,12 @@ async function pageProtect() {
       { value: 'website', title: 'Website', desc: 'A website’s files. WordPress sites can include their database.', icon: 'globe' },
       { value: 'database', title: 'Database', desc: 'PostgreSQL, MySQL/MariaDB, MongoDB or SQLite.', icon: 'db' },
       { value: 'docker', title: 'Docker app or volumes', desc: 'A Compose app or container with its volumes, mounted folders and settings, or single volumes.', icon: 'box' },
+      { value: 'system', title: 'Server settings', desc: 'Firewall rules, installed packages, services, cron jobs and /etc, with a script to set up a replacement server. Linux.', icon: 'server' },
       { value: 'other', title: 'Something else (advanced)', desc: 'All settings: commands, hooks, custom checks.', icon: 'sliders' },
     ], { value: W.what, label: 'What to protect', onPick: (v) => { if (v === 'other') { location.hash = '#/sources/new'; return; } W.what = v; W.nameTouched = false; autoName(); render(); } }),
     W.what ? h('div', { class: 'subform' },
-      W.what === 'folders' ? foldersForm() : W.what === 'website' ? websiteForm() : W.what === 'docker' ? dockerForm() : databaseForm(),
+      W.what === 'folders' ? foldersForm() : W.what === 'website' ? websiteForm() : W.what === 'docker' ? dockerForm()
+        : W.what === 'system' ? h('p', { class: 'muted small' }, 'Saves /etc, cron jobs and programs in /usr/local, the list of packages installed by hand, the firewall rules and the enabled services. A restore includes system/rebuild.sh, which applies them to a fresh server after you read it. Your apps’ data is protected by their own items.') : databaseForm(),
       field('Name', nameInput, 'How it appears in your list. You can change it.')) : null);
 
   const stepWhere = () => h('div', null,
@@ -3535,7 +3543,7 @@ async function pageRecoveryPlan(id) {
 
 // -------------------------------------------- advanced (technical) form
 
-const KINDS = [['files', 'Folders & files'], ['postgres', 'PostgreSQL'], ['mysql', 'MySQL / MariaDB'], ['mongodb', 'MongoDB'], ['sqlite', 'SQLite file'], ['command', 'Output of a command']];
+const KINDS = [['files', 'Folders & files'], ['postgres', 'PostgreSQL'], ['mysql', 'MySQL / MariaDB'], ['mongodb', 'MongoDB'], ['sqlite', 'SQLite file'], ['command', 'Output of a command'], ['system', 'Server settings']];
 const BACKUP_PRESETS = [['Every hour', '@hourly'], ['Every 6 hours', '@every 6h'], ['Every night', '0 2 * * *'], ['Every week', '0 3 * * 0']];
 const DRILL_PRESETS = [['Every day', '0 5 * * *'], ['Every week', '0 4 * * 0'], ['Every month', '0 4 1 * *']];
 

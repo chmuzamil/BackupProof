@@ -89,6 +89,8 @@ func kindWords(s source.Spec) string {
 		return "Docker app"
 	case "command":
 		return "Output of a command"
+	case "system":
+		return "Server settings"
 	case "import":
 		return "Imported backups"
 	}
@@ -298,7 +300,16 @@ func (s *Server) buildRecoveryPlan(a *Agent, at time.Time) (*recoveryPlan, error
 		plan.Storages = append(plan.Storages, ps)
 	}
 	plan.BeforeYouStart = planBeforeYouStart
-	plan.DNSAndFirewall = planDNSAndFirewall
+	plan.DNSAndFirewall = append([]string(nil), planDNSAndFirewall...)
+	settings := false
+	for _, src := range mine {
+		settings = settings || src.Spec.Kind == "system"
+	}
+	if settings {
+		plan.DNSAndFirewall[1] = "Open the same ports on the replacement server's firewall as on the old one: the Server settings item's rebuild.sh puts the old rules back. Check they allow your SSH port."
+	} else if strings.HasPrefix(a.OS, "linux") {
+		plan.Warnings = append(plan.Warnings, "Nothing saves this server's own settings: its firewall rules, installed packages, enabled services, cron jobs and /etc. Add a Server settings item, which also writes a script to set up a replacement.")
+	}
 	plan.AnotherServer = planAnotherServer
 	plan.KnownGaps = planKnownGaps
 	plan.LostDashboard = planLostDashboard
@@ -397,6 +408,12 @@ func planSteps(item *planItem, src Source, r Repository, snap string) {
 			"Each database running in the app's containers is also saved as a dump under docker/databases/<container>/, with its users and roles. If a database's volume copy won't start, load its dump instead.",
 			"Backups made before BackupProof 0.7 hold only the Compose files (under docker/compose/) and container settings (under docker/containers/). Restore them to a folder, read them before using them (they may include an .env with passwords), then start the app yourself with docker compose up -d.")
 		item.Confirm = append(item.Confirm, "Open the app in a browser and do something that depends on its data.")
+	case "system":
+		item.UISteps = []string{open, "On the new server, restore it to a new folder such as /root/restored.",
+			"Read system/rebuild.sh in it, then run sh system/rebuild.sh to see what it would do, and sh system/rebuild.sh --apply to install the packages, put the firewall rules and cron jobs back and enable the services. It lists the settings under etc/ to compare and copy."}
+		cli("")
+		item.NotCovered = append(item.NotCovered, "The script doesn't copy /etc wholesale: the new server's own network, disk and SSH settings stay. DNS, and certificates issued for the old server's address, are set up outside it.")
+		item.Confirm = append(item.Confirm, "Check you can still log in over SSH after the firewall step, and that each app's settings were copied.")
 	case "command":
 		item.UISteps = []string{open, "Restore to a new folder: the backup is the command's saved output."}
 		cli("")
@@ -418,7 +435,7 @@ var planBeforeYouStart = []string{
 
 var planDNSAndFirewall = []string{
 	"Lower the TTL of your DNS records ahead of time, if you can.",
-	"Open the same ports on the replacement server's firewall as on the old one. BackupProof doesn't back up firewall rules.",
+	"Open the same ports on the replacement server's firewall as on the old one. Without a Server settings item, BackupProof doesn't save firewall rules.",
 	"Install or renew TLS certificates for the replacement server if they aren't part of what you restored.",
 	"Once the apps respond on the new server's address, point DNS at it. BackupProof doesn't change DNS.",
 	"Check from outside your network that each site loads over HTTPS and that mail or webhooks still arrive.",
@@ -432,7 +449,7 @@ var planAnotherServer = []string{
 
 var planKnownGaps = []string{
 	"Passing a restore test shows the data can be restored. Unless the item's app test is on and passed, it doesn't show the app works.",
-	"BackupProof doesn't configure DNS, firewalls, certificates or the operating system of a replacement server.",
+	"BackupProof doesn't change DNS or install the operating system of a replacement server. A Server settings item saves the firewall rules, packages, services and /etc, and writes a script that applies them, but certificates issued for the old address have to be issued again if the address changes.",
 }
 
 // planLostDashboard is the procedure when the dashboard itself is gone. It
