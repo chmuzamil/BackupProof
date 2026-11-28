@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-11-28
+
+The same program as 0.7.0, released again because 0.7.0's release build stopped at a test that was timing-dependent: a database container's own setup server was mistaken for the finished one. 0.7.0 has Docker images but no downloads; use 0.7.1. Everything 0.7.0 adds is below.
+
 ## [0.7.0] - 2026-11-28
 
 Recover anywhere: everything needed to set a lost server up again on a new one.
