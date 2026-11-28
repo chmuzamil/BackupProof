@@ -90,9 +90,10 @@ type event struct {
 	ClientID int64
 }
 
-// clientOf is the client an item belongs to (0: none), for routing its alerts.
-func (s *Server) clientOf(sourceID *int64) int64 {
-	if sourceID == nil {
+// clientOf is the client an alert of that kind about an item goes to as
+// well (0: none). Alerts about a whole storage go to no client.
+func (s *Server) clientOf(kind string, sourceID *int64) int64 {
+	if sourceID == nil || storageAlerts[kind] {
 		return 0
 	}
 	if src, err := s.store.Source(*sourceID); err == nil && src.ClientID != nil {
@@ -134,7 +135,7 @@ func (s *Server) alert(kind string, sourceID, agentID *int64, msg string) {
 		if what == "" {
 			what = kind
 		}
-		ev := event{Subject: "BackupProof: " + what, Body: msg + s.dashboardLine(), Key: alertKey(kind, sourceID, agentID), Urgent: true, ClientID: s.clientOf(sourceID)}
+		ev := event{Subject: "BackupProof: " + what, Body: msg + s.dashboardLine(), Key: alertKey(kind, sourceID, agentID), Urgent: true, ClientID: s.clientOf(kind, sourceID)}
 		s.sendInBackground(ev)
 	}
 }
@@ -159,7 +160,7 @@ func (s *Server) resolve(kind string, sourceID, agentID *int64) {
 		if name != "" {
 			msg = name + ": " + what + " — fixed, everything is working again."
 		}
-		ev := event{Subject: "BackupProof resolved: " + what, Body: msg, Key: alertKey(kind, sourceID, agentID), Resolved: true, ClientID: s.clientOf(sourceID)}
+		ev := event{Subject: "BackupProof resolved: " + what, Body: msg, Key: alertKey(kind, sourceID, agentID), Resolved: true, ClientID: s.clientOf(kind, sourceID)}
 		s.sendInBackground(ev)
 	}
 }

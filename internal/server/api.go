@@ -377,6 +377,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	counts := map[string]int{"sources": len(sources)}
 	for _, src := range sources {
 		st := s.sourceStatus(src, agentNames, repoNames)
+		forClient(r, &st)
 		out = append(out, st)
 		switch st.Status {
 		case "proven":
@@ -439,6 +440,7 @@ func (s *Server) handleGetSource(w http.ResponseWriter, r *http.Request) {
 	}
 	a, rp := s.nameMaps()
 	st := s.sourceStatus(*src, a, rp)
+	forClient(r, &st)
 	st.RestoreDownload = s.restoreDownload(*src, st.LastBackup, time.Now())
 	writeJSON(w, 200, st)
 }
@@ -639,7 +641,7 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	if ids != nil {
 		mine := []Job{}
 		for _, j := range jobs {
-			if ids[j.SourceID] {
+			if ids[j.SourceID] && !storageJob(&j) {
 				mine = append(mine, j)
 			}
 		}
@@ -660,7 +662,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if clientScope(r) != nil {
-		if src, err := s.store.Source(j.SourceID); err != nil || !sees(r, src) {
+		if src, err := s.store.Source(j.SourceID); err != nil || !sees(r, src) || storageJob(j) {
 			writeErr(w, 404, errors.New("job not found"))
 			return
 		}

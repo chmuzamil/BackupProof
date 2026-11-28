@@ -9,8 +9,6 @@ import (
 	"net/mail"
 	"net/url"
 	"strings"
-
-	"github.com/chmuzamil/backupproof/internal/proof"
 )
 
 // Clients, for an agency protecting other people's sites. An item can belong
@@ -334,6 +332,14 @@ func (s *Server) agentsFor(srcs []Source, agents []Agent) []Agent {
 	return out
 }
 
+// storageAlerts are about a whole storage, which other clients' items may
+// share, even though they're filed under one item: never client data.
+var storageAlerts = map[string]bool{"check-failed": true, "storage-large": true}
+
+// storageJob is a job about a whole storage (a health check), filed under
+// one of the items using it: never client data.
+func storageJob(j *Job) bool { return j != nil && j.Kind == "check" }
+
 // alertsFor keeps the alerts about items the request's account may see.
 func (s *Server) alertsFor(r *http.Request, alerts []Alert) []Alert {
 	ids, err := s.visibleSourceIDs(r)
@@ -342,7 +348,7 @@ func (s *Server) alertsFor(r *http.Request, alerts []Alert) []Alert {
 	}
 	out := []Alert{}
 	for _, a := range alerts {
-		if ids == nil || (a.SourceID != nil && ids[*a.SourceID]) {
+		if ids == nil || (a.SourceID != nil && ids[*a.SourceID] && !storageAlerts[a.Kind]) {
 			out = append(out, a)
 		}
 	}
@@ -360,28 +366,10 @@ func (s *Server) seesProof(r *http.Request, p *ProofRow) bool {
 	return err == nil && sees(r, src)
 }
 
-// limitEvidence keeps a client's own proofs in a printable report. The
-// shared ledger names other items, so it, and the checkpoint over it, are
-// left out: a client's report is a summary, not the verifiable pack.
-func (s *Server) limitEvidence(pack *EvidencePack, ids map[int64]bool) {
-	names := map[string]bool{}
-	srcs, _ := s.store.Sources()
-	for _, src := range srcs {
-		if ids[src.ID] {
-			names[src.Name] = true
-		}
+// forClient removes from an item's status what isn't its client's: a
+// storage health check running under it.
+func forClient(r *http.Request, st *SourceStatus) {
+	if clientScope(r) != nil && storageJob(st.Running) {
+		st.Running = nil
 	}
-	proofs := []PackProof{}
-	for _, p := range pack.Proofs {
-		if names[p.Source] {
-			proofs = append(proofs, p)
-		}
-	}
-	summary := []SourceSummary{}
-	for _, sum := range pack.Summary {
-		if names[sum.Source] {
-			summary = append(summary, sum)
-		}
-	}
-	pack.Proofs, pack.Summary, pack.Ledger, pack.Checkpoint = proofs, summary, []proof.LedgerEntry{}, nil
 }

@@ -156,9 +156,24 @@ func parseRange(r *http.Request) (time.Time, time.Time, error) {
 }
 
 func (s *Server) buildEvidence(from, to time.Time) (*EvidencePack, error) {
+	return s.buildEvidenceFor(from, to, nil)
+}
+
+// buildEvidenceFor builds the pack from the proofs of the items in ids
+// only (nil: every proof), matched by item ID, never by name.
+func (s *Server) buildEvidenceFor(from, to time.Time, ids map[int64]bool) (*EvidencePack, error) {
 	rows, err := s.store.ProofsBetween(from, to)
 	if err != nil {
 		return nil, err
+	}
+	if ids != nil {
+		kept := rows[:0]
+		for _, p := range rows {
+			if p.SourceID != nil && ids[*p.SourceID] {
+				kept = append(kept, p)
+			}
+		}
+		rows = kept
 	}
 	pack := &EvidencePack{Format: "backupproof-evidence/v1", GeneratedAt: time.Now().UTC(), From: from, To: to,
 		Server: s.publicURL(), Engine: engine.Version, Keys: s.allKeys(), Controls: Controls,
@@ -306,16 +321,20 @@ func (s *Server) handleEvidenceReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
-	pack, err := s.buildEvidence(from, to)
+	ids, err := s.visibleSourceIDs(r)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
 	}
-	if ids, err := s.visibleSourceIDs(r); err != nil {
+	pack, err := s.buildEvidenceFor(from, to, ids)
+	if err != nil {
 		writeErr(w, 500, err)
 		return
-	} else if ids != nil {
-		s.limitEvidence(pack, ids)
+	}
+	if ids != nil {
+		// The shared ledger names other items: a client's report is a
+		// summary of its own proofs, not the verifiable pack.
+		pack.Ledger, pack.Checkpoint = []proof.LedgerEntry{}, nil
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

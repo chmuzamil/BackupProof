@@ -222,6 +222,49 @@ func TestClientAccountSeesOnlyItsClient(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(string(report), "acme-site") || strings.Contains(string(report), "other-site") || strings.Contains(string(report), "own-site") {
 		t.Errorf("report (%d) has the wrong items", resp.StatusCode)
 	}
+	// A removed item's proofs don't join a new item of the same name.
+	admin.do("DELETE", fmt.Sprintf("/api/sources/%d", theirs), nil, &map[string]bool{})
+	reused := item("other-site", acme.ID)
+	resp, err = alice.c.Get(ts.URL + "/api/evidence/report?from=2000-01-01&to=2100-01-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(report), "other-site") {
+		t.Error("the report shows the proofs of a removed item that another client had, under a new item of the same name")
+	}
+	// Acme's item is then the only one on the storage, so the check is filed under it.
+	for _, id := range []int64{reused, unassigned} {
+		admin.do("DELETE", fmt.Sprintf("/api/sources/%d", id), nil, &map[string]bool{})
+	}
+
+	// A storage health check is about the whole storage, shared with other
+	// clients, even though it's filed under one item.
+	admin.do("POST", fmt.Sprintf("/api/repositories/%d/check", repo.ID), map[string]any{}, &map[string]any{})
+	admin.do("GET", "/api/jobs", nil, &allJobs)
+	checks := 0
+	for _, j := range allJobs {
+		if j.Kind == "check" {
+			checks++
+			if j.SourceID != mine {
+				t.Fatalf("the storage check is filed under item %d, not Acme's", j.SourceID)
+			}
+			if code := alice.do("GET", fmt.Sprintf("/api/jobs/%d", j.ID), nil, nil); code != 404 {
+				t.Errorf("a client account sees the storage check job #%d: %d", j.ID, code)
+			}
+		}
+	}
+	if checks == 0 {
+		t.Fatal("no storage check was queued; the test needs one")
+	}
+	alice.do("GET", "/api/jobs", nil, &jobs)
+	for _, j := range jobs {
+		if j.Kind == "check" {
+			t.Errorf("a client account lists the storage check job #%d", j.ID)
+		}
+	}
+
 	var clients []server.Client
 	alice.do("GET", "/api/clients", nil, &clients)
 	if len(clients) != 1 || clients[0].Name != "Acme" || clients[0].Notify.WebhookURL != "" {
