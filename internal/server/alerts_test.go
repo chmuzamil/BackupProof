@@ -16,6 +16,7 @@ func TestDeleteSourceResolvesAlerts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer st.Close()
 	res, err := st.db.Exec("INSERT INTO agents(name,public_key,token_hash,created) VALUES('web','key','hash',?)", now())
 	if err != nil {
 		t.Fatal(err)
@@ -49,16 +50,4 @@ func TestDeleteSourceResolvesAlerts(t *testing.T) {
 		t.Logf("SQLite reused item ID %d; the old alert must not point at it", again)
 	}
 
-	// Alerts that an older version left behind are cleaned up on start.
-	gone := int64(999)
-	st.RaiseAlert("backup-failed", &gone, nil, "removed by an old version")
-	st.Close()
-	st, err = OpenStore(dir, bytes.Repeat([]byte{7}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if open, _ := st.Alerts(true, 10); len(open) != 0 {
-		t.Fatalf("orphaned alert still open after restart: %+v", open)
-	}
 }

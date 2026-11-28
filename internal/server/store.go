@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -15,32 +14,52 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// schema is the whole database. A database from 0.8 has every column here
+// (and agents.sessions_only, no longer used); older ones aren't supported.
 const schema = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','operator','auditor')), created TEXT NOT NULL);
+  role TEXT NOT NULL CHECK (role IN ('admin','operator','auditor')), created TEXT NOT NULL,
+  totp_secret BLOB, totp_enabled INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0, recovery_codes TEXT);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   csrf TEXT NOT NULL, expires TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS api_tokens (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('admin','operator','auditor')), token_hash TEXT UNIQUE NOT NULL,
+  prefix TEXT NOT NULL, created TEXT NOT NULL, expires TEXT, last_used TEXT);
 CREATE TABLE IF NOT EXISTS agents (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, hostname TEXT, os TEXT, version TEXT,
   public_key TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, last_seen TEXT, created TEXT NOT NULL,
-  revoked INTEGER NOT NULL DEFAULT 0, docker INTEGER NOT NULL DEFAULT 0);
+  revoked INTEGER NOT NULL DEFAULT 0, docker INTEGER NOT NULL DEFAULT 0, inventory TEXT,
+  upload_kbps INTEGER NOT NULL DEFAULT 0, download_kbps INTEGER NOT NULL DEFAULT 0,
+  window_start TEXT NOT NULL DEFAULT '', window_end TEXT NOT NULL DEFAULT '',
+  concurrency INTEGER NOT NULL DEFAULT 0, max_inflight_mb INTEGER NOT NULL DEFAULT 0,
+  removed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  token_hash TEXT PRIMARY KEY, agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE, expires TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS enroll_tokens (
   hash TEXT PRIMARY KEY, expires TEXT NOT NULL, used_at TEXT, created_by TEXT);
 CREATE TABLE IF NOT EXISTS repositories (
   id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, backend TEXT NOT NULL, secret BLOB NOT NULL,
   repo_id TEXT, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS repo_stats (
+  id INTEGER PRIMARY KEY, repo_id INTEGER NOT NULL, time TEXT NOT NULL, ok INTEGER NOT NULL,
+  bytes INTEGER NOT NULL DEFAULT 0, blobs INTEGER NOT NULL DEFAULT 0, snapshots INTEGER NOT NULL DEFAULT 0,
+  read_blobs INTEGER NOT NULL DEFAULT 0, corrupt INTEGER NOT NULL DEFAULT 0, missing INTEGER NOT NULL DEFAULT 0,
+  unreadable INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS repo_stats_repo ON repo_stats(repo_id, id);
 CREATE TABLE IF NOT EXISTS sources (
   id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, agent_id INTEGER NOT NULL REFERENCES agents(id),
   verifier_id INTEGER REFERENCES agents(id), repo_id INTEGER NOT NULL REFERENCES repositories(id),
   spec TEXT NOT NULL, secret BLOB, backup_cron TEXT NOT NULL, drill_cron TEXT NOT NULL,
   retention TEXT NOT NULL DEFAULT '{}', proof_max_age_hours INTEGER NOT NULL DEFAULT 192,
-  enabled INTEGER NOT NULL DEFAULT 1, next_backup TEXT, next_drill TEXT, created TEXT NOT NULL);
+  enabled INTEGER NOT NULL DEFAULT 1, next_backup TEXT, next_drill TEXT, created TEXT NOT NULL,
+  copy_repo_id INTEGER, rpo_target_hours INTEGER NOT NULL DEFAULT 0, rto_target_minutes INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
   agent_id INTEGER NOT NULL, state TEXT NOT NULL, trigger TEXT NOT NULL, lease_expires TEXT,
-  created TEXT NOT NULL, started TEXT, finished TEXT, error TEXT, log TEXT NOT NULL DEFAULT '', result TEXT);
+  created TEXT NOT NULL, started TEXT, finished TEXT, error TEXT, log TEXT NOT NULL DEFAULT '', result TEXT, params TEXT);
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state, agent_id);
 CREATE INDEX IF NOT EXISTS jobs_source ON jobs(source_id, id);
 CREATE TABLE IF NOT EXISTS proofs (
@@ -57,10 +76,13 @@ CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger
   BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
 CREATE TABLE IF NOT EXISTS alerts (
   id INTEGER PRIMARY KEY, source_id INTEGER, agent_id INTEGER, kind TEXT NOT NULL, message TEXT NOT NULL,
-  created TEXT NOT NULL, resolved TEXT);
+  created TEXT NOT NULL, resolved TEXT, reminded TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS alerts_open ON alerts(kind, IFNULL(source_id,0), IFNULL(agent_id,0)) WHERE resolved IS NULL;
+CREATE TABLE IF NOT EXISTS notify_outbox (
+  id INTEGER PRIMARY KEY, event TEXT NOT NULL, channels TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0, next TEXT NOT NULL, first TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-`
+` + tlogSchema
 
 type Store struct {
 	db *sql.DB
@@ -80,22 +102,8 @@ func OpenStore(dataDir string, secret []byte) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	// Additive migrations for databases created by older versions.
-	for _, m := range append(append([]string{"ALTER TABLE agents ADD COLUMN inventory TEXT"}, append(accountMigrations, agentSessionMigrations...)...), append(append(append(storageMigrations, limitMigrations...), restoreMigrations...), append(recoveryMigrations, notifyMigrations...)...)...) {
-		// "duplicate column" on up-to-date databases is expected.
-		if _, err := db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
-			db.Close()
-			return nil, fmt.Errorf("migrate: %w", err)
-		}
-	}
-	// Older versions left the alerts of removed items open, linked to an item
-	// that no longer exists (and whose ID a new item could reuse).
-	if _, err := db.Exec("UPDATE alerts SET resolved=COALESCE(resolved, ?), source_id=NULL WHERE source_id IS NOT NULL AND source_id NOT IN (SELECT id FROM sources)", now()); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
 	st := &Store{db: db, secret: secret}
-	if err := st.backfillTlog(); err != nil {
+	if err := st.checkTlog(); err != nil {
 		db.Close()
 		return nil, err
 	}

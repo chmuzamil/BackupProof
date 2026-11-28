@@ -2,7 +2,6 @@ package server
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"strconv"
 
@@ -71,45 +70,19 @@ func tlogSize(q queryer) int64 {
 	return n
 }
 
-// backfillTlog adds ledger entries written before the log existed (an
-// upgraded dashboard), oldest first, each in its own transaction.
-func (s *Store) backfillTlog() error {
-	if _, err := s.db.Exec(tlogSchema); err != nil {
+// checkTlog refuses to start when the transparency log and the ledger
+// disagree on how many entries there are. Both are written in one
+// transaction, so they only differ if the database was changed by hand.
+func (s *Store) checkTlog() error {
+	var entries int64
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM ledger").Scan(&entries); err != nil {
 		return err
 	}
-	for {
-		s.wmu.Lock()
-		err := func() error {
-			tx, err := s.db.Begin()
-			if err != nil {
-				return err
-			}
-			defer tx.Rollback()
-			next := tlogSize(tx) + 1
-			var hash string
-			err = tx.QueryRow("SELECT hash FROM ledger WHERE seq=?", next).Scan(&hash)
-			if errors.Is(err, sql.ErrNoRows) {
-				return errDone
-			}
-			if err != nil {
-				return err
-			}
-			if err := appendTlog(tx, next, hash); err != nil {
-				return err
-			}
-			return tx.Commit()
-		}()
-		s.wmu.Unlock()
-		if errors.Is(err, errDone) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("adding the ledger to the transparency log: %w", err)
-		}
+	if n := tlogSize(s.db); n != entries {
+		return fmt.Errorf("the transparency log holds %d ledger entries but the ledger has %d: the database was changed outside BackupProof; restore it from a dashboard backup", n, entries)
 	}
+	return nil
 }
-
-var errDone = errors.New("done")
 
 // TlogSize and TlogRoot describe the log now.
 func (s *Store) TlogSize() int64 { return tlogSize(s.db) }

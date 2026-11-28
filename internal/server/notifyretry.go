@@ -16,13 +16,6 @@ import (
 // channel's last outcome is shown in Settings (and on the overview when it's
 // failing), and a problem still open a day later is sent again.
 
-var notifyMigrations = []string{
-	`CREATE TABLE IF NOT EXISTS notify_outbox (
-  id INTEGER PRIMARY KEY, event TEXT NOT NULL, channels TEXT NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0, next TEXT NOT NULL, first TEXT NOT NULL)`,
-	"ALTER TABLE alerts ADD COLUMN reminded TEXT",
-}
-
 // retryBackoff is the wait before each retry; the last repeats until a day has passed.
 var retryBackoff = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 3 * time.Hour}
 

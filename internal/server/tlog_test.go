@@ -184,9 +184,9 @@ func openAlerts(t *testing.T, srv *Server, kind string) int {
 	return n
 }
 
-// A dashboard upgraded from a version without the log adds its existing
-// ledger to the log when it starts.
-func TestTransparencyLogBackfill(t *testing.T) {
+// A database whose ledger and transparency log differ in size (changed by
+// hand) doesn't start, and the log is append-only.
+func TestTransparencyLogMatchesLedger(t *testing.T) {
 	dir := t.TempDir()
 	srv, err := New(Config{DataDir: dir, NoLocalAgent: true})
 	if err != nil {
@@ -195,35 +195,17 @@ func TestTransparencyLogBackfill(t *testing.T) {
 	for i := range 20 {
 		_ = srv.store.Audit("test", "event", fmt.Sprintf("entry %d", i))
 	}
-	// Forget the log, as a database from 0.4 would have none.
-	if _, err := srv.store.db.Exec("DROP TABLE tlog_hashes"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := srv.store.db.Exec("DELETE FROM settings WHERE key=?", settingTlogSize); err != nil {
-		t.Fatal(err)
-	}
-	root := func(s *Server) string { r, _ := s.store.TlogRoot(s.store.TlogSize()); return fmt.Sprintf("%x", r) }
-	srv.Close()
-	again, err := New(Config{DataDir: dir, NoLocalAgent: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer again.Close()
-	if again.store.TlogSize() != 20 {
-		t.Fatalf("log size %d after backfill, want 20", again.store.TlogSize())
-	}
-	// Same entries, same root as a log built as they were written.
-	m := &transparency.MemoryLog{}
-	rows, _ := again.store.Ledger(0, 0)
-	for _, e := range rows {
-		_ = m.Append(transparency.LeafData(e.Hash))
-	}
-	c, _ := m.Checkpoint("x")
-	if root(again) != fmt.Sprintf("%x", c.Root) {
-		t.Error("the backfilled log's root differs")
-	}
-	// It's append-only.
-	if _, err := again.store.db.Exec("DELETE FROM tlog_hashes"); err == nil {
+	if _, err := srv.store.db.Exec("DELETE FROM tlog_hashes"); err == nil {
 		t.Error("deleted from the log")
+	}
+	if _, err := srv.store.db.Exec("UPDATE settings SET value='12' WHERE key=?", settingTlogSize); err != nil {
+		t.Fatal(err)
+	}
+	srv.Close()
+	if again, err := New(Config{DataDir: dir, NoLocalAgent: true}); err == nil {
+		again.Close()
+		t.Fatal("started with a log shorter than the ledger")
+	} else if !strings.Contains(err.Error(), "transparency log") {
+		t.Errorf("error: %v", err)
 	}
 }

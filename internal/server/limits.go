@@ -11,18 +11,6 @@ import (
 // Per-server limits: how fast backups may upload and restores download, and
 // a daily time window for scheduled jobs (manual runs always start at once).
 
-var limitMigrations = []string{
-	"ALTER TABLE agents ADD COLUMN upload_kbps INTEGER NOT NULL DEFAULT 0",
-	"ALTER TABLE agents ADD COLUMN download_kbps INTEGER NOT NULL DEFAULT 0",
-	"ALTER TABLE agents ADD COLUMN window_start TEXT NOT NULL DEFAULT ''",
-	"ALTER TABLE agents ADD COLUMN window_end TEXT NOT NULL DEFAULT ''",
-	"ALTER TABLE agents ADD COLUMN concurrency INTEGER NOT NULL DEFAULT 0",
-	"ALTER TABLE agents ADD COLUMN max_inflight_mb INTEGER NOT NULL DEFAULT 0",
-	// A removed server is hidden from the dashboard; its key is kept so the
-	// proofs it signed can still be verified.
-	"ALTER TABLE agents ADD COLUMN removed INTEGER NOT NULL DEFAULT 0",
-}
-
 // Limits are kilobytes per second (0 = no limit) and "HH:MM" times in the
 // dashboard server's time zone ("" = any time).
 type Limits struct {

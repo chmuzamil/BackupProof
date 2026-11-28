@@ -18,17 +18,6 @@ import (
 )
 
 // Additive migrations for two-factor sign-in and API tokens.
-var accountMigrations = []string{
-	"ALTER TABLE users ADD COLUMN totp_secret BLOB",
-	"ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0",
-	"ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0",
-	"ALTER TABLE users ADD COLUMN recovery_codes TEXT",
-	`CREATE TABLE IF NOT EXISTS api_tokens (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  role TEXT NOT NULL CHECK (role IN ('admin','operator','auditor')), token_hash TEXT UNIQUE NOT NULL,
-  prefix TEXT NOT NULL, created TEXT NOT NULL, expires TEXT, last_used TEXT)`,
-}
-
 // --- TOTP (RFC 6238: HMAC-SHA1, 30-second steps, 6 digits) -----------------
 
 const totpStep = 30

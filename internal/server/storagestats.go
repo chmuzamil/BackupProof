@@ -17,13 +17,6 @@ import (
 
 const checkEvery = 7 * 24 * time.Hour
 
-var storageMigrations = []string{`CREATE TABLE IF NOT EXISTS repo_stats (
-  id INTEGER PRIMARY KEY, repo_id INTEGER NOT NULL, time TEXT NOT NULL, ok INTEGER NOT NULL,
-  bytes INTEGER NOT NULL DEFAULT 0, blobs INTEGER NOT NULL DEFAULT 0, snapshots INTEGER NOT NULL DEFAULT 0,
-  read_blobs INTEGER NOT NULL DEFAULT 0, corrupt INTEGER NOT NULL DEFAULT 0, missing INTEGER NOT NULL DEFAULT 0)`,
-	`CREATE INDEX IF NOT EXISTS repo_stats_repo ON repo_stats(repo_id, id)`,
-	`ALTER TABLE repo_stats ADD COLUMN unreadable INTEGER NOT NULL DEFAULT 0`}
-
 type RepoStat struct {
 	Time      string `json:"time"`
 	OK        bool   `json:"ok"`

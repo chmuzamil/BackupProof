@@ -12,11 +12,6 @@ import (
 // (RTO). Both are measured from passed restore tests, never from backups that
 // merely finished. The limits are optional and set per item.
 
-var recoveryMigrations = []string{
-	"ALTER TABLE sources ADD COLUMN rpo_target_hours INTEGER NOT NULL DEFAULT 0",
-	"ALTER TABLE sources ADD COLUMN rto_target_minutes INTEGER NOT NULL DEFAULT 0",
-}
-
 const (
 	recoveryTests       = 30 // restore tests looked at and shown
 	maxRPOTargetHours   = 10 * 365 * 24

@@ -25,11 +25,6 @@ const (
 	agentSessionSkew = 5 * time.Minute
 )
 
-var agentSessionMigrations = []string{
-	`CREATE TABLE IF NOT EXISTS agent_sessions (token_hash TEXT PRIMARY KEY, agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE, expires TEXT NOT NULL)`,
-	`ALTER TABLE agents ADD COLUMN sessions_only INTEGER NOT NULL DEFAULT 0`,
-}
-
 // AgentSessionMessage is what an agent signs to start a session.
 func AgentSessionMessage(agentID int64, at int64) []byte {
 	return []byte(fmt.Sprintf("backupproof-agent-session/v1\n%d\n%d\n", agentID, at))
