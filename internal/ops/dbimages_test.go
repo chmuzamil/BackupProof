@@ -56,10 +56,7 @@ func TestRestoreTestMatchesDatabaseImage(t *testing.T) {
 				t.Fatalf("docker run: %v\n%s", err, out)
 			}
 			deadline := time.Now().Add(2 * time.Minute)
-			for {
-				if exec.Command("docker", append([]string{"exec", ctr}, c.ready...)...).Run() == nil {
-					break
-				}
+			for exec.Command("docker", append([]string{"exec", ctr}, c.ready...)...).Run() != nil {
 				if time.Now().After(deadline) {
 					t.Fatal("the database didn't start")
 				}
