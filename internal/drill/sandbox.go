@@ -25,6 +25,8 @@ type Sandbox struct {
 	Memory    string
 	DataInRAM bool
 	hasData   bool
+	// note says which images were tried first and didn't start.
+	note string
 }
 
 type SandboxOptions struct {
@@ -264,7 +266,7 @@ func (s *Sandbox) Describe() string {
 	if s.Memory != "" {
 		extra += ", memory " + s.Memory
 	}
-	return "docker:" + d + " (network=none" + extra + ")"
+	return "docker:" + d + " (network=none" + extra + ")" + s.note
 }
 
 // Explain adds why a step failed when the test container ran out of memory or

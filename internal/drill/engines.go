@@ -88,31 +88,28 @@ func postgresChecks(ctx context.Context, r *runner, dir string, s snapshot.WithI
 	if !r.check("locate-dump", func() (string, error) { return filepath.Base(dump), err }) {
 		return
 	}
-	image := spec.Drill.Image
-	if image == "" {
-		image = fmt.Sprintf("postgres:%d", postgresDrillMajor(s, dump))
-	}
+	images := PostgresImages(spec, postgresDrillMajor(s, dump), metaOf(s))
 	if !DockerAvailable(ctx) {
 		r.check("sandbox", func() (string, error) { return "", fmt.Errorf("docker is required for PostgreSQL drills") })
 		return
 	}
 	var sb *Sandbox
+	var image string
 	if !r.check("sandbox-start", func() (string, error) {
-		sb, err = StartSandbox(ctx, SandboxOptions{
-			Image: image, MountDir: dir, DataDir: pgData, DataBytes: fileSize(dump), Memory: spec.Drill.Memory,
+		sb, image, err = startFirst(ctx, images, SandboxOptions{
+			MountDir: dir, DataDir: pgData, DataBytes: fileSize(dump), Memory: spec.Drill.Memory,
 			Env: map[string]string{"POSTGRES_HOST_AUTH_METHOD": "trust", "PGDATA": pgData},
+		}, func(sb *Sandbox) error {
+			// The entrypoint's init server listens on a socket only; TCP
+			// readiness means the final server is up.
+			return sb.WaitReady(ctx, 2*time.Minute, "psql", "-h", "127.0.0.1", "-U", "postgres", "-Atc", "select 1")
 		})
 		if err != nil {
 			return "", err
 		}
 		r.res.Sandbox = sb.Describe()
-		// The entrypoint's init server listens on a socket only; TCP readiness
-		// means the final server is up.
-		return sb.Describe(), sb.WaitReady(ctx, 2*time.Minute, "psql", "-h", "127.0.0.1", "-U", "postgres", "-Atc", "select 1")
+		return sb.Describe(), nil
 	}) {
-		if sb != nil {
-			sb.Remove()
-		}
 		return
 	}
 	defer sb.Remove()
@@ -126,7 +123,7 @@ func postgresChecks(ctx context.Context, r *runner, dir string, s snapshot.WithI
 		}
 		_, err := sb.Exec(ctx, "pg_restore", "-h", "127.0.0.1", "-U", "postgres", "-d", "drill",
 			"--no-owner", "--no-privileges", "--exit-on-error", "/restore/"+filepath.ToSlash(rel))
-		return "restored into " + image + " with --exit-on-error", sb.Explain(ctx, err)
+		return "restored into " + image + " with --exit-on-error", explainExtension(image, sb.Explain(ctx, err))
 	}) {
 		return
 	}
@@ -198,36 +195,36 @@ func mysqlChecks(ctx context.Context, r *runner, dir string, s snapshot.WithID, 
 	if !r.check("locate-dump", func() (string, error) { return filepath.Base(dump), err }) {
 		return
 	}
-	version, _ := s.SourceMeta["serverVersion"].(string)
-	image := spec.Drill.Image
-	if image == "" {
-		image = MySQLImage(version)
-	}
-	client, check := "mysql", "mysqlcheck"
-	if strings.HasPrefix(image, "mariadb") {
-		client, check = "mariadb", "mariadb-check"
+	images := MySQLImages(spec, metaOf(s))
+	tools := func(image string) (client, check string) {
+		if strings.Contains(image, "mariadb") {
+			return "mariadb", "mariadb-check"
+		}
+		return "mysql", "mysqlcheck"
 	}
 	if !DockerAvailable(ctx) {
 		r.check("sandbox", func() (string, error) { return "", fmt.Errorf("docker is required for MySQL drills") })
 		return
 	}
 	var sb *Sandbox
+	var image string
 	if !r.check("sandbox-start", func() (string, error) {
-		sb, err = StartSandbox(ctx, SandboxOptions{
-			Image: image, MountDir: dir, DataDir: "/var/lib/mysql", DataBytes: fileSize(dump), Memory: spec.Drill.Memory,
+		sb, image, err = startFirst(ctx, images, SandboxOptions{
+			MountDir: dir, DataDir: "/var/lib/mysql", DataBytes: fileSize(dump), Memory: spec.Drill.Memory,
 			Env: map[string]string{"MYSQL_ALLOW_EMPTY_PASSWORD": "yes", "MARIADB_ALLOW_EMPTY_ROOT_PASSWORD": "1"},
+		}, func(sb *Sandbox) error {
+			client, _ := tools(sb.Image)
+			return sb.WaitReady(ctx, 3*time.Minute, client, "-h127.0.0.1", "-uroot", "-e", "SELECT 1")
 		})
 		if err != nil {
 			return "", err
 		}
 		r.res.Sandbox = sb.Describe()
-		return sb.Describe(), sb.WaitReady(ctx, 3*time.Minute, client, "-h127.0.0.1", "-uroot", "-e", "SELECT 1")
+		return sb.Describe(), nil
 	}) {
-		if sb != nil {
-			sb.Remove()
-		}
 		return
 	}
+	client, check := tools(image)
 	defer sb.Remove()
 	q := func(sqlText string) (string, error) {
 		return sb.Exec(ctx, client, "-h127.0.0.1", "-uroot", "-N", "-B", "-e", sqlText)
@@ -303,26 +300,24 @@ func mongoChecks(ctx context.Context, r *runner, dir string, s snapshot.WithID, 
 	if !r.check("locate-dump", func() (string, error) { return filepath.Base(dump), err }) {
 		return
 	}
-	image := spec.Drill.Image
-	if image == "" {
-		image = "mongo:7"
-	}
+	images := MongoImages(spec, metaOf(s))
 	if !DockerAvailable(ctx) {
 		r.check("sandbox", func() (string, error) { return "", fmt.Errorf("docker is required for MongoDB drills") })
 		return
 	}
 	var sb *Sandbox
+	var image string
 	if !r.check("sandbox-start", func() (string, error) {
-		sb, err = StartSandbox(ctx, SandboxOptions{Image: image, MountDir: dir, DataDir: "/data/db", DataBytes: fileSize(dump), Memory: spec.Drill.Memory})
+		sb, image, err = startFirst(ctx, images, SandboxOptions{MountDir: dir, DataDir: "/data/db", DataBytes: fileSize(dump), Memory: spec.Drill.Memory},
+			func(sb *Sandbox) error {
+				return sb.WaitReady(ctx, 2*time.Minute, "mongosh", "--quiet", "--eval", "db.runCommand({ping:1}).ok")
+			})
 		if err != nil {
 			return "", err
 		}
 		r.res.Sandbox = sb.Describe()
-		return sb.Describe(), sb.WaitReady(ctx, 2*time.Minute, "mongosh", "--quiet", "--eval", "db.runCommand({ping:1}).ok")
+		return sb.Describe(), nil
 	}) {
-		if sb != nil {
-			sb.Remove()
-		}
 		return
 	}
 	defer sb.Remove()

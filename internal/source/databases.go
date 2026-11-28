@@ -64,6 +64,22 @@ func backupPostgres(ctx context.Context, s Spec, b *engine.Builder, log engine.L
 			meta["countsExact"] = false
 		}
 	}
+	// Extensions decide which image a restore test needs: PostGIS,
+	// TimescaleDB and pgvector aren't in the plain postgres image.
+	ext := toolCmd(ctx, s, pgEnv(s), "psql", append(pgConnArgs(s), "-X", "-At", "--no-password", "-d", s.Database, "-c",
+		"SELECT extname||' '||extversion FROM pg_extension WHERE extname<>'plpgsql' ORDER BY 1")...)
+	if out, err := runOutput(ext); err == nil {
+		exts := map[string]string{}
+		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+			if name, ver, ok := strings.Cut(strings.TrimSpace(l), " "); ok {
+				exts[name] = ver
+			}
+		}
+		if len(exts) > 0 {
+			meta["extensions"] = exts
+		}
+	}
+	addServerImage(ctx, s, meta)
 	// pg_dump's own version: a dump from a newer pg_dump needs a restore test
 	// image at least that new.
 	if out, err := runOutput(toolCmd(ctx, s, nil, "pg_dump", "--version")); err == nil {
@@ -152,6 +168,7 @@ func backupMySQL(ctx context.Context, s Spec, b *engine.Builder, log engine.Logg
 			meta["countsExact"] = false
 		}
 	}
+	addServerImage(ctx, s, meta)
 	log("dumping MySQL database %s", s.Database)
 	if v, _ := meta["serverVersion"].(string); strings.Contains(strings.ToLower(v), "mariadb") {
 		tool = "mariadb-dump"
@@ -229,7 +246,26 @@ func backupMongo(ctx context.Context, s Spec, b *engine.Builder, log engine.Logg
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"database": s.Database, "dumpBytes": n, "oplog": s.Database == ""}, nil
+	meta := map[string]any{"database": s.Database, "dumpBytes": n, "oplog": s.Database == ""}
+	// The server's version picks the restore test's image; buildInfo needs
+	// no login.
+	var vargs []string
+	if s.URI != "" {
+		vargs = append(vargs, s.URI)
+	} else if s.Host != "" {
+		vargs = append(vargs, "--host", s.Host)
+		if s.Port != 0 {
+			vargs = append(vargs, "--port", strconv.Itoa(s.Port))
+		}
+	}
+	vargs = append(vargs, "--quiet", "--eval", "db.version()")
+	if out, err := runOutput(toolCmd(ctx, s, nil, "mongosh", vargs...)); err == nil {
+		if v := strings.TrimSpace(lastLineOf(out)); mongoVersionRe.MatchString(v) {
+			meta["serverVersion"] = v
+		}
+	}
+	addServerImage(ctx, s, meta)
+	return meta, nil
 }
 
 // backupSQLite takes a transactionally consistent copy with VACUUM INTO
@@ -316,4 +352,27 @@ func SQLiteInspect(ctx context.Context, path string) (map[string]int64, string, 
 		counts[t] = n
 	}
 	return counts, integrity, nil
+}
+
+// addServerImage records the image of the container a database runs in: the
+// closest match for the restore test.
+func addServerImage(ctx context.Context, s Spec, meta map[string]any) {
+	if s.Container == "" {
+		return
+	}
+	if out, err := docker(ctx, "inspect", "--format", "{{.Config.Image}}", s.Container); err == nil {
+		if img := strings.TrimSpace(string(out)); img != "" {
+			meta["serverImage"] = img
+		}
+	}
+}
+
+var mongoVersionRe = regexp.MustCompile(`^\d+\.\d+`)
+
+func lastLineOf(s string) string {
+	s = strings.TrimRight(s, "\r\n")
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		return s[i+1:]
+	}
+	return s
 }

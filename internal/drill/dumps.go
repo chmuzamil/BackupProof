@@ -2,6 +2,7 @@ package drill
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -41,10 +42,56 @@ func dumpChecks(ctx context.Context, r *runner, dir string, spec source.Spec) {
 		})
 		return
 	}
-	image := spec.Drill.Image
-	if image == "" {
-		image = "postgres:17" // pg_restore reads dumps from all older versions
+	// Dumps from a Docker app's database containers load into the image that
+	// container ran (it has the same extensions); others into postgres 17,
+	// whose pg_restore reads dumps from every older version.
+	groups := map[string][]string{}
+	var order []string
+	for _, d := range dumps {
+		images := []string{"postgres:17"}
+		if spec.Drill.Image != "" {
+			images = []string{spec.Drill.Image}
+		} else if img := dumpContainerImage(dir, d); img != "" {
+			images = uniqImages(img, "postgres:17")
+		}
+		key := strings.Join(images, " ")
+		if _, ok := groups[key]; !ok {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], d)
 	}
+	n := 0
+	for _, key := range order {
+		n = testDumps(ctx, r, dir, groups[key], strings.Fields(key), spec, n)
+	}
+}
+
+// dumpContainerImage is the image of the container a Docker app's dump came
+// from (docker/databases/<container>/x.dump), from the backed-up container
+// settings, or "".
+func dumpContainerImage(dir, dump string) string {
+	rel, err := filepath.Rel(dir, dump)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) != 4 || parts[0] != "docker" || parts[1] != "databases" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "docker", "containers", parts[2]+".json"))
+	if err != nil {
+		return ""
+	}
+	var c struct{ Config struct{ Image string } }
+	if json.Unmarshal(raw, &c) != nil {
+		return ""
+	}
+	return c.Config.Image
+}
+
+// testDumps loads dumps into one sandbox started from the first of images
+// that starts. n numbers the test databases across sandboxes.
+func testDumps(ctx context.Context, r *runner, dir string, dumps, images []string, spec source.Spec, n int) int {
 	var total int64
 	for _, d := range dumps {
 		total += fileSize(d)
@@ -52,23 +99,23 @@ func dumpChecks(ctx context.Context, r *runner, dir string, spec source.Spec) {
 	var sb *Sandbox
 	var err error
 	if !r.check("sandbox-start", func() (string, error) {
-		sb, err = StartSandbox(ctx, SandboxOptions{
-			Image: image, MountDir: dir, DataDir: pgData, DataBytes: total, Memory: spec.Drill.Memory,
+		sb, _, err = startFirst(ctx, images, SandboxOptions{
+			MountDir: dir, DataDir: pgData, DataBytes: total, Memory: spec.Drill.Memory,
 			Env: map[string]string{"POSTGRES_HOST_AUTH_METHOD": "trust", "PGDATA": pgData},
+		}, func(sb *Sandbox) error {
+			return sb.WaitReady(ctx, 2*time.Minute, "psql", "-h", "127.0.0.1", "-U", "postgres", "-Atc", "select 1")
 		})
 		if err != nil {
 			return "", err
 		}
 		r.res.Sandbox = sb.Describe()
-		return sb.Describe(), sb.WaitReady(ctx, 2*time.Minute, "psql", "-h", "127.0.0.1", "-U", "postgres", "-Atc", "select 1")
+		return sb.Describe(), nil
 	}) {
-		if sb != nil {
-			sb.Remove()
-		}
-		return
+		return n + len(dumps)
 	}
 	defer sb.Remove()
 	for i, dump := range dumps {
+		i += n
 		rel, _ := filepath.Rel(dir, dump)
 		rel = filepath.ToSlash(rel)
 		db := fmt.Sprintf("dump%d", i+1)
@@ -124,6 +171,7 @@ WHERE am.amname = 'btree' AND c.relkind = 'i' AND c.relpersistence <> 't' AND i.
 			})
 		}
 	}
+	return n + len(dumps)
 }
 
 var ignoredRe = regexp.MustCompile(`errors ignored on restore: (\d+)`)
