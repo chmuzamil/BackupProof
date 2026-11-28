@@ -3,6 +3,7 @@ package drill
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -388,6 +389,14 @@ func (a *appRun) containerArgs(ctx context.Context, name string, c *source.AppCo
 	var b strings.Builder
 	for _, e := range c.Env {
 		v := e.Value
+		if e.FromContainer != "" {
+			got, err := containerSetting(ctx, e.FromContainer, e.Name)
+			if err != nil {
+				return nil, err
+			}
+			a.secrets = append(a.secrets, got)
+			v = got
+		}
 		if e.SecretEnv != "" {
 			v = os.Getenv(e.SecretEnv)
 			if v == "" {
@@ -764,4 +773,26 @@ func (a *appRun) sweepLeftovers(ctx context.Context) {
 			_, _ = docker(ctx, "rm", "-f", "-v", f[0])
 		}
 	}
+}
+
+// containerSetting reads one setting of a container on this server, for an
+// app test that takes it from there (source.AppEnv.FromContainer).
+func containerSetting(ctx context.Context, container, name string) (string, error) {
+	out, err := docker(ctx, "inspect", "--format", "{{json .Config.Env}}", container)
+	if err != nil {
+		return "", fmt.Errorf("the setting %s is read from the container %s, which isn't on the server running this test", name, container)
+	}
+	var env []string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &env); err != nil {
+		return "", fmt.Errorf("reading the settings of the container %s: %w", container, err)
+	}
+	for _, e := range env {
+		if k, v, ok := strings.Cut(e, "="); ok && k == name {
+			if v == "" || strings.ContainsAny(v, "\r\n") {
+				break
+			}
+			return v, nil
+		}
+	}
+	return "", fmt.Errorf("the container %s has no usable %s", container, name)
 }

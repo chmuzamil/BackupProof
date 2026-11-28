@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **App tests are on by default where BackupProof can set them up itself.** When a new item backs up a WordPress or n8n app in Docker and discovery found everything the test needs, the item's restore tests also start the app from the backup and check its pages load. For WordPress that means its files and database are in the backup, the containers stop while copying, and the restore test runs on the same server. For an existing item, the item page offers **Turn on the app test**, or says what's missing.
+- **An app test setting can be read from a container** on the server running the test (`NAME=@container` in the form). WordPress's database password is read from its own container, so it no longer has to be set on the server first. The value is never saved and is kept out of logs and proofs.
+
 ## [0.9.0] - 2026-11-28
 
 A simpler BackupProof for new installations: what was only there to move older installations forward is gone.

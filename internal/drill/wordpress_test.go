@@ -116,7 +116,20 @@ var wordpressSetups = []wpSetup{
 		name:    "plain",
 		siteURL: "http://site.test",
 		variants: func(tpl source.AppTest) []wpVariant {
-			return []wpVariant{{name: "template defaults", test: tpl, mustPass: true}}
+			// The password read from the stopped WordPress container, as an
+			// app test turned on automatically does.
+			fromContainer := tpl
+			fromContainer.App.Env = nil
+			for _, e := range tpl.App.Env {
+				if e.Name == "WORDPRESS_DB_PASSWORD" {
+					e = source.AppEnv{Name: e.Name, FromContainer: wpContainer}
+				}
+				fromContainer.App.Env = append(fromContainer.App.Env, e)
+			}
+			return []wpVariant{
+				{name: "template defaults", test: tpl, mustPass: true},
+				{name: "password read from the WordPress container", test: fromContainer, mustPass: true},
+			}
 		},
 	},
 	{
@@ -171,6 +184,9 @@ add_filter('rest_authentication_errors', function ($r) {
 // withOptionsT is withOptions for the setup table, which has no *testing.T.
 var withOptionsT func(key, value string) source.AppTest
 
+// wpContainer is the WordPress container of the site buildWordPress made last.
+var wpContainer string
+
 func buildWordPress(t *testing.T, s wpSetup) string {
 	t.Helper()
 	withOptionsT = func(k, v string) source.AppTest { return withOptions(t, map[string]string{k: v}) }
@@ -186,6 +202,7 @@ func buildWordPress(t *testing.T, s wpSetup) string {
 	id := make([]byte, 4)
 	_, _ = rand.Read(id)
 	n := "bpwp-" + hex.EncodeToString(id)
+	wpContainer = n + "-wp"
 	dbPass := "pw-" + hex.EncodeToString(id)
 	t.Setenv(source.AppTestSecretPrefix+"WORDPRESS_DB_PASSWORD", dbPass)
 	run := func(args ...string) string {

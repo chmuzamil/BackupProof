@@ -131,7 +131,11 @@ func TestAppTestHasNoPermissionFields(t *testing.T) {
 		{reflect.TypeFor[AppCheck](), []string{"Name", "Path", "ExpectStatus", "ExpectText"}},
 		{reflect.TypeFor[AppContainer](), []string{"Image", "Mounts", "Tmpfs", "Env"}},
 		{reflect.TypeFor[AppDataMount](), []string{"From", "To", "Writable"}},
-		{reflect.TypeFor[AppEnv](), []string{"Name", "Value", "SecretEnv"}},
+		// FromContainer reads one setting, of the same name, from a container
+		// on the server running the test, into the sandbox, which has no
+		// network; the value is kept out of everything recorded, like a
+		// SecretEnv's. Only administrators set app tests.
+		{reflect.TypeFor[AppEnv](), []string{"Name", "Value", "SecretEnv", "FromContainer"}},
 	} {
 		var got []string
 		for f := range c.typ.Fields() {
@@ -178,6 +182,23 @@ func TestAppChecksValidation(t *testing.T) {
 	} {
 		if err := at.Validate("files"); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// A setting read from a container names a valid container and nothing else.
+func TestAppEnvFromContainer(t *testing.T) {
+	for _, c := range []struct {
+		e  AppEnv
+		ok bool
+	}{
+		{AppEnv{Name: "WORDPRESS_DB_PASSWORD", FromContainer: "shop-wordpress-1"}, true},
+		{AppEnv{Name: "WORDPRESS_DB_PASSWORD", FromContainer: "shop wp"}, false},
+		{AppEnv{Name: "WORDPRESS_DB_PASSWORD", FromContainer: "shop-wordpress-1", Value: "x"}, false},
+		{AppEnv{Name: "WORDPRESS_DB_PASSWORD", FromContainer: "shop-wordpress-1", SecretEnv: AppTestSecretPrefix + "X"}, false},
+	} {
+		if err := validAppEnv(c.e); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c.e, err)
 		}
 	}
 }

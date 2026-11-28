@@ -194,3 +194,23 @@ func TestWordPressTemplateOptions(t *testing.T) {
 		t.Error("options accepted by a template without any")
 	}
 }
+
+// The WordPress hint keeps its database name and user and whether a password
+// is set, never the password.
+func TestWordPressHintKeepsNoPassword(t *testing.T) {
+	settings := hintSettings([]string{"WORDPRESS_DB_NAME=shop", "WORDPRESS_DB_USER=shopuser", "WORDPRESS_DB_PASSWORD=hunter2-secret", "OTHER_TOKEN=abc"})
+	h := templateHint([]containerFacts{{Name: "shop-wp-1", Image: "wordpress:6", Settings: settings,
+		Mounts: []mountFacts{{Type: "volume", Name: "shop_wp", Destination: "/var/www/html"}}}})
+	if h == nil || h.DBName != "shop" || h.DBUser != "shopuser" || !h.DBPasswordSet || h.AppContainer != "shop-wp-1" {
+		t.Fatalf("hint: %+v", h)
+	}
+	b, _ := json.Marshal(h)
+	for _, secret := range []string{"hunter2", "abc"} {
+		if strings.Contains(string(b), secret) {
+			t.Errorf("the hint holds %q: %s", secret, b)
+		}
+	}
+	if len(settings) != 3 || settings["OTHER_TOKEN"] != "" {
+		t.Errorf("kept settings: %v", settings)
+	}
+}

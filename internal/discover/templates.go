@@ -151,20 +151,51 @@ func KnownTemplate(name string, version int) bool {
 }
 
 // TemplateHint is what discovery found that can fill in a template: image names
-// and paths in the backup. It never holds a container's environment.
+// and paths in the backup, and for WordPress its database name and user. It
+// never holds a password or any other value from a container's settings.
 type TemplateHint struct {
 	Template      string `json:"template"`
 	AppImage      string `json:"appImage,omitempty"`
 	AppFrom       string `json:"appFrom,omitempty"`
 	DatabaseImage string `json:"databaseImage,omitempty"`
 	DatabaseFrom  string `json:"databaseFrom,omitempty"`
+	// AppContainer is the app's container on this server. DBName and DBUser
+	// are WordPress's database name and user, and DBPasswordSet says its
+	// container has a database password the restore test can read from it.
+	AppContainer  string `json:"appContainer,omitempty"`
+	DBName        string `json:"dbName,omitempty"`
+	DBUser        string `json:"dbUser,omitempty"`
+	DBPasswordSet bool   `json:"dbPasswordSet,omitempty"`
 }
 
 // containerFacts is the part of a container that hints are worked out from.
-// It leaves out the container's environment on purpose.
+// Of its settings only hintSettings are kept, never a password.
 type containerFacts struct {
-	Image  string
-	Mounts []mountFacts
+	Name     string
+	Image    string
+	Mounts   []mountFacts
+	Settings map[string]string
+}
+
+// passwordSet marks a password setting in containerFacts.Settings without its value.
+const passwordSet = "(set)"
+
+// hintSettings keeps the WordPress database name and user from a container's
+// settings, and whether it has a database password, but not the password.
+func hintSettings(env []string) map[string]string {
+	out := map[string]string{}
+	for _, e := range env {
+		k, v, _ := strings.Cut(e, "=")
+		switch k {
+		case "WORDPRESS_DB_NAME", "WORDPRESS_DB_USER":
+			out[k] = v
+		case "WORDPRESS_DB_PASSWORD":
+			if v != "" {
+				out[k] = passwordSet
+			}
+		}
+	}
+	return out
 }
 
 type mountFacts struct{ Type, Name, Source, Destination string }
@@ -175,7 +206,7 @@ func templateHint(containers []containerFacts) *TemplateHint {
 	for _, c := range containers {
 		img := strings.ToLower(c.Image)
 		if strings.Contains(img, "n8nio/n8n") || strings.HasPrefix(img, "n8n:") || img == "n8n" {
-			return &TemplateHint{Template: "n8n", AppImage: c.Image, AppFrom: backupPath(c.Mounts, "/home/node/.n8n")}
+			return &TemplateHint{Template: "n8n", AppImage: c.Image, AppFrom: backupPath(c.Mounts, "/home/node/.n8n"), AppContainer: c.Name}
 		}
 	}
 	for _, c := range containers {
@@ -184,7 +215,9 @@ func templateHint(containers []containerFacts) *TemplateHint {
 			if hint == nil {
 				hint = &TemplateHint{Template: "wordpress"}
 			}
-			hint.AppImage, hint.AppFrom = c.Image, backupPath(c.Mounts, "/var/www/html")
+			hint.AppImage, hint.AppFrom, hint.AppContainer = c.Image, backupPath(c.Mounts, "/var/www/html"), c.Name
+			hint.DBName, hint.DBUser = c.Settings["WORDPRESS_DB_NAME"], c.Settings["WORDPRESS_DB_USER"]
+			hint.DBPasswordSet = c.Settings["WORDPRESS_DB_PASSWORD"] == passwordSet
 		}
 	}
 	if hint == nil {

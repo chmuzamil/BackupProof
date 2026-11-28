@@ -86,6 +86,10 @@ type AppEnv struct {
 	Name      string `json:"name"`
 	Value     string `json:"value,omitempty"`
 	SecretEnv string `json:"secretEnv,omitempty"`
+	// FromContainer takes the value of the setting with the same name from
+	// that container on the server running the test, such as the database
+	// password a WordPress container already has. The value is never saved.
+	FromContainer string `json:"fromContainer,omitempty"`
 }
 
 // AppTestSecretPrefix limits which server variables a test may read, so that
@@ -234,6 +238,15 @@ func (c *AppContainer) validate(what, kind string) error {
 }
 
 func validAppEnv(e AppEnv) error {
+	if e.FromContainer != "" {
+		if e.Value != "" || e.SecretEnv != "" {
+			return fmt.Errorf("%s can have a value, a reference to a secret or a container to read it from, only one", e.Name)
+		}
+		if !ValidContainerName(e.FromContainer) {
+			return fmt.Errorf("%s: %q isn't a container name", e.Name, e.FromContainer)
+		}
+		return nil
+	}
 	if e.SecretEnv != "" {
 		if e.Value != "" {
 			return fmt.Errorf("%s can have a value or a reference to a secret, not both", e.Name)

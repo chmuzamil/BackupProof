@@ -118,6 +118,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sources/{id}/restore", s.auth("admin", s.handleRestore))
 	mux.HandleFunc("POST /api/sources/{id}/restore-db", s.auth("admin", s.handleRestoreDB))
 	mux.HandleFunc("PUT /api/sources/{id}/copy", s.auth("admin", s.handleSetCopy))
+	mux.HandleFunc("GET /api/sources/{id}/app-test", s.auth("admin", s.handleAppTestSuggestion))
+	mux.HandleFunc("POST /api/sources/{id}/app-test", s.auth("admin", s.handleTurnOnAppTest))
 
 	mux.HandleFunc("GET /api/jobs", s.auth("auditor", s.handleListJobs))
 	mux.HandleFunc("GET /api/jobs/{id}", s.auth("auditor", s.handleGetJob))
@@ -419,6 +421,9 @@ func (s *Server) handleSaveSource(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Source
 		Secret *SourceSecret `json:"secret"`
+		// AutoAppTest gives a new item the app test a built-in template fits,
+		// when discovery found everything it needs (administrators only).
+		AutoAppTest bool `json:"autoAppTest"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, err)
@@ -495,13 +500,26 @@ func (s *Server) handleSaveSource(w http.ResponseWriter, r *http.Request) {
 			sec.ImportPrivateKey = im.PrivateKey
 		}
 	}
+	autoTest := ""
+	if u := currentUser(r); req.AutoAppTest && existing == nil && src.Spec.Drill.AppTest == nil && u != nil && u.Role == "admin" {
+		if at, _ := s.suggestAppTest(&src); at != nil {
+			src.Spec.Drill.AppTest, autoTest = at, at.Template
+		}
+	}
 	id, err := s.store.SaveSource(&src, sec)
 	if err != nil {
 		writeErr(w, 400, err)
 		return
 	}
+	if autoTest != "" {
+		s.audit(s.actor(r), "app-test-on", fmt.Sprintf("item %q: app test from the %s template, turned on as the item was made", src.Name, autoTest))
+	}
 	s.audit(s.actor(r), "save-source", fmt.Sprintf("source %q (#%d) kind=%s agent=%d repo=%d backup=%q drill=%q", src.Name, id, src.Spec.Kind, src.AgentID, src.RepoID, src.BackupCron, src.DrillCron))
-	writeJSON(w, 200, map[string]int64{"id": id})
+	resp := map[string]any{"id": id}
+	if autoTest != "" {
+		resp["appTest"] = autoTest // the built-in app test turned on with it
+	}
+	writeJSON(w, 200, resp)
 }
 
 func (s *Server) handleDeleteSource(w http.ResponseWriter, r *http.Request) {

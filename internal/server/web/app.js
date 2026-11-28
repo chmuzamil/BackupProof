@@ -1605,6 +1605,29 @@ function downloadFacts(d) {
     h('dd', null, `about ${bytes(d.perTestBytes)} from ${d.provider}${month}`, notes[d.charges] ? h('span', { class: 'hint block' }, notes[d.charges]) : null)];
 }
 
+// appTestOffer, on an item without an app test, turns on the built-in one
+// that fits it in one click, or says what's missing for it (administrators).
+function appTestOffer(id, reload) {
+  const box = h('div');
+  if (!isAdmin()) return box;
+  api(`/sources/${id}/app-test`).then((r) => {
+    if (!r || r.on) return;
+    const title = { wordpress: 'WordPress', n8n: 'n8n' }[r.template] || r.template;
+    if (r.template) {
+      fill(box, h('div', { class: 'banner' },
+        h('p', null, `This is a ${title} app. Restore tests can also start it from the backup and check its pages load, so you know the site itself comes back, not only its files.`),
+        h('div', { class: 'form-actions start' }, btn('Turn on the app test', busy(async () => {
+          await post(`/sources/${id}/app-test`);
+          toast('App test on. It runs with the next restore test.', 'ok');
+          reload();
+        }, 'Turning on…'), 'sm primary'))));
+    } else if (r.missing) {
+      fill(box, h('p', { class: 'hint' }, `The app test can’t be turned on yet: ${r.missing}.`));
+    }
+  }).catch(() => {});
+  return box;
+}
+
 async function pageSource(id) {
   let st, jobs, proofs, repos, rec;
   try {
@@ -1735,7 +1758,7 @@ async function pageSource(id) {
       toast(copySel.value ? 'Second copy turned on. The newest backup is being copied now.' : 'Second copy turned off', 'ok');
       reload();
     }), 'sm')) : null);
-  return h('div', null, head, hero, recoveryCard(id, st, rec), h('div', { class: 'grid2' }, drillCard, backupCard), copyCard, jobsCard, proofsCard);
+  return h('div', null, head, hero, appTestOn ? null : appTestOffer(id, reload), recoveryCard(id, st, rec), h('div', { class: 'grid2' }, drillCard, backupCard), copyCard, jobsCard, proofsCard);
 }
 
 async function showJobLog(box, sourceId, jobId, isImport) {
@@ -2875,8 +2898,9 @@ async function pageProtect() {
         spec: { ...s.spec, name: s.name }, backupCron: cron, drillCron: dr.cron, retention: { ...kp.retention }, proofMaxAgeHours: dr.maxAge, enabled: true,
       };
       if (s.secret) body.secret = s.secret;
+      if (isAdmin()) body.autoAppTest = true; // a built-in app test, when one fits and discovery found what it needs
       const r = await post('/sources', body);
-      created.push({ id: r.id, name: s.name });
+      created.push({ id: r.id, name: s.name, appTest: r.appTest });
     }
     for (const c of created) {
       try { c.jobId = (await post(`/sources/${c.id}/run`, { kind: 'backup' })).jobId; } catch (e) { c.error = e.message; }
@@ -2887,6 +2911,7 @@ async function pageProtect() {
       pageHead('Done', 'Your first backup is running now. You can leave this page — it carries on in the background.'),
       h('section', { class: 'card' },
         created.map((c) => c.jobId ? jobProgress(c.id, c.jobId, c.name, false) : h('div', { class: 'banner bad' }, `${c.name}: couldn’t start the backup: ${c.error}. Open the item and click “Back up now” to try again.`)),
+        created.filter((c) => c.appTest).map((c) => h('p', { class: 'hint' }, `${c.name}: its restore tests also start the app from the backup and check its pages load (${{ wordpress: 'WordPress', n8n: 'n8n' }[c.appTest] || c.appTest}).`)),
         h('div', { class: 'form-actions' },
           h('a', { class: 'btn', href: '#/protect' }, 'Protect something else'),
           h('a', { class: 'btn primary wrap', href: `#/sources/${created[0].id}` }, 'Open ' + created[0].name))));
@@ -3523,7 +3548,7 @@ const DRILL_PRESETS = [['Every day', '0 5 * * *'], ['Every week', '0 4 * * 0'], 
 function appTestSection(initial, templates, hint, expectPaths) {
   const at = initial || {}, app = at.app || {}, db = at.database || {};
   const mountsText = (ms) => (ms || []).map((m) => `${m.from} -> ${m.to}${m.writable ? ' writable' : ''}`).join('\n');
-  const envText = (es) => (es || []).map((e) => (e.secretEnv ? `${e.name}=$${e.secretEnv}` : `${e.name}=${e.value || ''}`)).join('\n');
+  const envText = (es) => (es || []).map((e) => (e.secretEnv ? `${e.name}=$${e.secretEnv}` : e.fromContainer ? `${e.name}=@${e.fromContainer}` : `${e.name}=${e.value || ''}`)).join('\n');
   const checksText = (cs) => (cs || []).map((c) => [c.name, c.path, c.expectStatus || '', c.expectText || ''].join(' | ').replace(/( \| )+$/, '')).join('\n');
   const area = (name, value, placeholder) => h('textarea', { name, rows: 2, spellcheck: 'false', autocapitalize: 'off', placeholder }, value);
   const on = checkbox('After a restore test passes, start the app and check that it responds', !!initial, 'Off unless you turn it on. Needs Docker on the server that runs the restore test.');
@@ -3637,8 +3662,8 @@ function appTestSection(initial, templates, hint, expectPaths) {
     for (const line of lines(text)) {
       const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
       if (!m) return { out, bad: `Write each line as NAME=value. “${line}” doesn’t fit.` };
-      const ref = /^\$(\S+)$/.exec(m[2]);
-      out.push(ref ? { name: m[1], secretEnv: ref[1] } : { name: m[1], value: m[2] });
+      const ref = /^\$(\S+)$/.exec(m[2]), from = /^@([A-Za-z0-9][A-Za-z0-9_.-]*)$/.exec(m[2]);
+      out.push(ref ? { name: m[1], secretEnv: ref[1] } : from ? { name: m[1], fromContainer: from[1] } : { name: m[1], value: m[2] });
     }
     return { out };
   };
@@ -3682,7 +3707,7 @@ function appTestSection(initial, templates, hint, expectPaths) {
   };
   const preview = h('div', { class: 'banner info' });
   const mountWords = (m) => h('li', null, 'Gives it ', h('code', null, m.from), ' at ', h('code', null, m.to), m.writable ? ' as a throwaway copy it can change' : ', read-only');
-  const envWords = (e) => h('li', null, 'Sets ', h('code', null, e.name), e.secretEnv ? [' from ', h('code', null, e.secretEnv), ' on the server'] : '');
+  const envWords = (e) => h('li', null, 'Sets ', h('code', null, e.name), e.secretEnv ? [' from ', h('code', null, e.secretEnv), ' on the server'] : e.fromContainer ? [' from the container ', h('code', null, e.fromContainer), ' on the server'] : '');
   const renderPreview = () => {
     const a = collect(parseMounts(f.mounts.value).out, parseEnv(f.env.value).out, parseMounts(f.dbMounts.value).out, parseEnv(f.dbEnv.value).out);
     const want = a.expectStatus || 200;
@@ -3703,7 +3728,7 @@ function appTestSection(initial, templates, hint, expectPaths) {
     field('Parts of the backup to give the app', f.mounts, 'One per line: path in the backup -> path in the container. Read-only; add “writable” for a throwaway copy the app can change.'),
     h('div', { class: 'row' },
       field('Empty temporary folders', f.tmpfs, 'One path inside the container per line.'),
-      field('Settings', f.env, 'NAME=value, one per line. Never write a password here: use NAME=$BP_APPTEST_SOMETHING and set that variable on the server that runs the test.')),
+      field('Settings', f.env, 'NAME=value, one per line. Never write a password here: use NAME=$BP_APPTEST_SOMETHING and set that variable on the server that runs the test, or NAME=@container to take that setting from a container on that server.')),
     h('h3', null, 'What to check'),
     h('div', { class: 'row' }, field('Address to ask for', f.path), field('Expected status', f.status), field('Host name to send', f.host, 'Optional, for apps that only answer to their own name.')),
     f.follow.el,

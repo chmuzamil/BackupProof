@@ -217,6 +217,7 @@ func (inv *Inventory) collectDockerApps(ctx context.Context) {
 			Config struct {
 				Image  string
 				Labels map[string]string
+				Env    []string
 			}
 			State struct{ Running bool }
 		}
@@ -252,7 +253,7 @@ func (inv *Inventory) collectDockerApps(ctx context.Context) {
 			a.Volumes = append(a.Volumes, vols...)
 			a.Mounts = append(a.Mounts, mounts...)
 			a.Running = a.Running || c.State.Running
-			facts[key] = append(facts[key], containerFacts{Image: c.Config.Image, Mounts: c.Mounts})
+			facts[key] = append(facts[key], containerFacts{Name: name, Image: c.Config.Image, Mounts: c.Mounts, Settings: hintSettings(c.Config.Env)})
 			img := strings.ToLower(c.Config.Image)
 			for _, db := range []string{"postgres", "postgis", "mysql", "mariadb", "mongo", "redis", "timescale"} {
 				if strings.Contains(img, db) {
