@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chmuzamil/BackupProof/releases"><img src="https://img.shields.io/badge/version-v0.7.1-0a7bbb" alt="version v0.7.1"></a>
+  <a href="https://github.com/chmuzamil/BackupProof/releases"><img src="https://img.shields.io/badge/version-v0.8.0-0a7bbb" alt="version v0.8.0"></a>
   <a href="https://github.com/chmuzamil/BackupProof/actions/workflows/test.yml"><img src="https://github.com/chmuzamil/BackupProof/actions/workflows/test.yml/badge.svg?branch=main" alt="build status"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/go-1.27-00add8" alt="go 1.27"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c9a2a" alt="license MIT"></a>
@@ -28,6 +28,11 @@ One static binary is the dashboard server, the agent for each protected server, 
   <a href="https://backupproof.dev/docs/"><b>Docs</b></a> &nbsp;·&nbsp;
   <a href="https://github.com/chmuzamil/BackupProof/releases/latest"><b>Download</b></a>
 </p>
+
+## New in 0.8
+
+- **Servers keep backing up while the dashboard is down**, and report the signed backups when it's back.
+- **Restore tests use a database image that matches the original**, so databases using PostGIS, TimescaleDB or pgvector, and older MongoDB versions, are really tested.
 
 ## New in 0.7: recover anywhere
 
@@ -210,8 +215,9 @@ S3 with Object Lock: `--repo 's3://bucket/vault?endpoint=https://s3.eu-central-0
 | **Backs up** | File trees, PostgreSQL, MySQL/MariaDB, MongoDB, SQLite, **Docker apps and volumes** (a Compose project or a single container: its volumes, the folders mounted into it, container settings and Compose files, optionally stopping the containers while copying), or any command's output. Database logins are read from Docker containers and WordPress `wp-config.php` on the server itself. |
 | **Restores** | From the dashboard: pick a signed backup, browse its files, **download a selection as a zip**, or restore on a server: back where it came from (owners and permissions kept), into a new folder, or onto another server. Databases restore into a new database or replace the original. Docker volumes are put back exactly, and mounted folders where they came from. |
 | **Stores** | An encrypted, deduplicating, content-addressed repository on a local disk, any S3-compatible service (with optional **S3 Object Lock**), or SFTP with a pinned host key. A **second copy** of every backup can go to another storage (3-2-1), with its own signed proof. Weekly **health checks** re-read a sample of the stored data and chart each storage's size. |
-| **Proves** | Scheduled **restore tests** restore a backup into an empty folder or a `--network none` database container. Checks per data type:<br>• All data: the restored bytes must reproduce the snapshot's Merkle root.<br>• PostgreSQL: `amcheck` with `heapallindexed`.<br>• MySQL/MariaDB: `CHECK TABLE`.<br>• MongoDB: `validate(full)`.<br>• SQLite: `integrity_check`.<br>• Databases: row counts reconciled against counts captured at backup time.<br>• PostgreSQL dumps found inside file backups are loaded into a test database.<br>• Your own SQL assertions and commands. |
+| **Proves** | Scheduled **restore tests** restore a backup into an empty folder or a `--network none` database container, in an image matching the original: the container's own image, one with its extensions (PostGIS, TimescaleDB, pgvector), or the same MongoDB version. Checks per data type:<br>• All data: the restored bytes must reproduce the snapshot's Merkle root.<br>• PostgreSQL: `amcheck` with `heapallindexed`.<br>• MySQL/MariaDB: `CHECK TABLE`.<br>• MongoDB: `validate(full)`.<br>• SQLite: `integrity_check`.<br>• Databases: row counts reconciled against counts captured at backup time.<br>• PostgreSQL dumps found inside file backups are loaded into a test database.<br>• Your own SQL assertions and commands. |
 | **Attests** | Each backup and restore test, pass *or fail*, becomes an [in-toto](https://in-toto.io) statement in a DSSE envelope, signed with the agent's Ed25519 key. It is optionally timestamped by an RFC 3161 TSA and appended to a hash-chained ledger with signed checkpoints, published as a **transparency log** that **witnesses** on other machines cosign. |
+| **Keeps going** | If the dashboard is down when a backup is due, the server runs it itself and reports the signed backup when the dashboard is back. |
 | **Watches** | A dead-man's-switch watchdog alerts on what *didn't* happen: overdue backups, stale proofs and silent servers, and again when it's fixed. Alerts go to email, Slack, Discord, Mattermost, **Microsoft Teams, Telegram, ntfy, Gotify, Pushover and PagerDuty** (incidents resolve automatically), plus a **weekly summary email**. The server can ping an external heartbeat URL. |
 | **Controls** | Per-server **upload and download speed limits**, a **time window** for scheduled jobs, and **parallel transfers** that adapt to the link (4–32 at once, within a memory cap). **Two-factor sign-in** (authenticator app, recovery codes), **API tokens** for scripts, and an **Activity** page listing who did what. |
 | **Imports** | Existing backups are fetched, decrypted and converted into restore-tested copies that keep their original dates: **GPG / OpenSSL / age** encrypted files in a bucket or folder (archives can be unpacked), **restic** (reusing `/etc/restic/env`), **Kopia**, **BorgBackup**, and files on **Google Drive, Dropbox, OneDrive** and 70+ services via rclone. |

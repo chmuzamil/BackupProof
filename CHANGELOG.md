@@ -6,10 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-28
+
 ### Added
 
 - **Servers keep backing up while the dashboard is down.** Each server now keeps its items' backup settings and next due times in memory, refreshed every 10 minutes. When a backup is due and the dashboard hasn't answered for 10 minutes past that time, the server runs it itself, signs its proof as usual, and keeps the log, outcome and proof on disk (never the storage password). When the dashboard is back, the server reports it, and the dashboard checks the proof and records the backup like any other: a job (marked as run by the server while the dashboard was down), a ledger entry, the alerts that follow and the restore test after it. Of several missed due times, the newest runs. A report sent twice counts once. Restore tests, checks and alerts still need the dashboard.
 - **Restore tests run in a database image that matches the original.** A backup now records the database's extensions (PostGIS, TimescaleDB, pgvector…), MongoDB's version, and the image of the container a database runs in. The restore test tries, in order: the image set for the item, the original container's image, an image with those extensions (`postgis/postgis`, `timescale/timescaledb`, `pgvector/pgvector`, or TimescaleDB's full image for several), and the plain image for the version, using the first that starts; the result names it. Before, a database using an extension failed its restore test in plain `postgres`, and every MongoDB backup was tested in MongoDB 7. Dumps from a Docker app's database containers are tested in that container's image. When a dump still needs an extension the image lacks, the test says which setting to change.
+
+### Fixed
+
+- **Backing up every database of a MongoDB server that isn't a replica set works.** It asked `mongodump` for the oplog, which only a replica set has, so the backup always failed. The oplog is now used only on a replica set.
 
 ## [0.7.1] - 2026-11-28
 
