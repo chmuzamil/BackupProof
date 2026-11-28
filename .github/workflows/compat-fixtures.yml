@@ -11,7 +11,7 @@ on:
     inputs:
       tags:
         description: "Release tags to build (a git tag pattern)"
-        default: "v0.2.*"
+        default: "v0.9.*"
 
 permissions:
   contents: read

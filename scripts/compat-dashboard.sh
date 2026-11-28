@@ -2,7 +2,7 @@
 # Makes dashboard compatibility fixtures: for each release tag matching
 # PATTERN, builds that release, starts its dashboard (with the built-in agent)
 # and runs tools/compatgen against it.
-#   sh scripts/compat-dashboard.sh 'v0.2.*' OUTDIR [host:port:user:password:db]
+#   sh scripts/compat-dashboard.sh 'v0.9.*' OUTDIR [host:port:user:password:db]
 # Run by the compat-fixtures workflow; see docs/COMPATIBILITY.md.
 set -eu
 PATTERN=$1

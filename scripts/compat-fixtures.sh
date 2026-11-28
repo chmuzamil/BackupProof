@@ -4,7 +4,7 @@
 # test and exports both signed proofs with the signing key's public half.
 # With REPODIR it also keeps the storage itself, after a second backup of the
 # changed folder, so newer versions can be checked to still restore it.
-#   sh scripts/compat-fixtures.sh 'v0.2.*' OUTDIR [REPODIR]
+#   sh scripts/compat-fixtures.sh 'v0.9.*' OUTDIR [REPODIR]
 # Run by the compat-fixtures workflow on a host named compat-fixtures; the
 # results go in internal/proof/testdata/compat/ (see docs/COMPATIBILITY.md).
 set -eu

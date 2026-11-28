@@ -13,8 +13,6 @@
 #                       or 127.0.0.1:8420 with --domain)
 #   --public-url URL    address other servers use to reach the dashboard
 #   --uninstall         stop and remove the service and binary (data is kept)
-#   --allow-unsigned    install a release from before signing began (0.2.19
-#                       and earlier), checked against its checksums only
 #
 # The download is checked against SHA256SUMS, and SHA256SUMS against its
 # minisign signature with the key below, using minisign or OpenSSL.
@@ -32,7 +30,6 @@ PUBLIC_URL=""
 DOMAIN=""
 EMAIL=""
 UNINSTALL=0
-ALLOW_UNSIGNED=0
 BIN=/usr/local/bin/backupproof
 
 while [ $# -gt 0 ]; do
@@ -43,8 +40,7 @@ while [ $# -gt 0 ]; do
     --domain) DOMAIN="$2"; shift 2 ;;
     --email) EMAIL="$2"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
-    --allow-unsigned) ALLOW_UNSIGNED=1; shift ;;
-    -h|--help) sed -n '2,25p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -171,10 +167,8 @@ if [ "$sigcode" = 200 ]; then
     2) fail "can't check the release signature: install OpenSSL or minisign, then run this again" ;;
     *) fail "the release signature doesn't match; the download may have been tampered with" ;;
   esac
-elif [ "$ALLOW_UNSIGNED" = 1 ]; then
-  say "This release has no signature; checking it against its checksums only (--allow-unsigned)."
 else
-  fail "this release has no signature. Releases up to 0.2.19 weren't signed: add --allow-unsigned to install one anyway"
+  fail "this release has no signature, so it can't be checked"
 fi
 # sha256sum writes "<hash>  name" or "<hash> *name" (binary mode)
 EXPECTED=$(grep -E "[ *]$NAME\$" "$TMP/SHA256SUMS" | awk '{print $1}')
