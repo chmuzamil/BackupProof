@@ -3,7 +3,9 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -242,8 +244,54 @@ func (s *Server) notices() []notice {
 	for _, c := range s.failingChannels() {
 		out = append(out, notice{Text: fmt.Sprintf("Alerts aren't reaching you by %s: %s. Fix it in Settings → Alerts; failed alerts are retried for a day.", c["channel"], c["error"]), Href: "#/settings"})
 	}
+	out = append(out, s.safetyNetNotices()...)
 	if n.HeartbeatURL == "" {
 		out = append(out, notice{Text: "Nothing checks that this dashboard is running. It starts every backup, so if it stops, all backups stop. Add a heartbeat address (healthchecks.io, Uptime Kuma) in Settings → Alerts so you hear about it.", Href: "#/settings"})
+	}
+	return out
+}
+
+// kitRe reads the storage number from a recovery-kit download in the audit log.
+var kitRe = regexp.MustCompile(`\(#(\d+)\) from `)
+
+// safetyNetNotices point out what's missing to recover if this dashboard's
+// server is lost: the dashboard's own backup, and each storage's recovery
+// kit, which holds the password nothing else has.
+func (s *Server) safetyNetNotices() []notice {
+	repos, err := s.store.Repositories()
+	if err != nil || len(repos) == 0 {
+		return nil
+	}
+	var out []notice
+	if s.dashboardRepoID() == 0 {
+		out = append(out, notice{Text: "The dashboard doesn't back itself up. If its server is lost, accounts, items, schedules and proof history have to be set up again. Turn it on in Settings → Dashboard backup.", Href: "#/settings"})
+	}
+	saved := map[int64]bool{}
+	rows, err := s.store.db.Query("SELECT IFNULL(detail,'') FROM ledger WHERE kind='event' AND subject LIKE '%: download-recovery-kit'")
+	if err == nil {
+		for rows.Next() {
+			var d string
+			if rows.Scan(&d) == nil {
+				if m := kitRe.FindStringSubmatch(d); m != nil {
+					id, _ := strconv.ParseInt(m[1], 10, 64)
+					saved[id] = true
+				}
+			}
+		}
+		rows.Close()
+	}
+	var missing []string
+	for _, r := range repos {
+		if !saved[r.ID] {
+			missing = append(missing, r.Name)
+		}
+	}
+	if len(missing) > 0 {
+		what := "the storage " + strconv.Quote(missing[0])
+		if len(missing) > 1 {
+			what = fmt.Sprintf("%d storages (%s)", len(missing), strings.Join(missing, ", "))
+		}
+		out = append(out, notice{Text: "No recovery kit has been saved for " + what + ". It holds the password the backups are encrypted with: without it, they can't be read if this dashboard is lost. Save it on the Storage page and keep it somewhere else.", Href: "#/repositories"})
 	}
 	return out
 }

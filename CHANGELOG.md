@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **`backupproof agent set-server URL`** moves an agent to the dashboard's new address, for when the dashboard is rebuilt somewhere else. The agent first sends the address a random challenge and checks it comes back signed with the dashboard key it enrolled with; only then does it save the address, and its login is never sent to an address that fails. Restart the agent afterwards.
 
+- **The home page reminds an administrator to keep what recovery depends on:** turning on the dashboard's own backup, and saving the recovery kit of each storage (it holds the password the backups are encrypted with, which nothing else has). Each reminder goes away once it's done.
+
 ### Fixed
 
 - **Object Lock now protects old data that new backups still use.** Each object was locked for the lock period from its upload only. Backups share data, so a file stored a year ago is part of today's backup, but its lock had long ended and whoever held the storage keys could delete it. Now every backup's cleanup moves the lock forward on everything still in use (the storage's settings and keys, every backup record and index, and the data they use), once every half lock period, so nothing in use is ever locked for less than the period. Data no backup uses any more is left to expire, so cleanup can delete it. This runs even when an item keeps every backup.

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -178,6 +179,7 @@ func TestNotifyRetryAndReminder(t *testing.T) {
 	if queued != 1 {
 		t.Fatalf("%d notifications queued, want 1", queued)
 	}
+	safetyNetsDone(t, srv)
 	if ns := srv.notices(); len(ns) != 1 || !strings.Contains(ns[0].Text, "aren't reaching you by webhook") {
 		t.Fatalf("notices: %+v", ns)
 	}
@@ -212,12 +214,39 @@ func TestNotifyRetryAndReminder(t *testing.T) {
 	}
 }
 
-// Without any alert channel or heartbeat, the home page says so.
+// Without any alert channel, heartbeat, dashboard backup or recovery kit,
+// the home page says so, and each notice goes once it's dealt with.
 func TestSetupNotices(t *testing.T) {
 	srv, _ := newFindingsServer(t)
 	ns := srv.notices()
-	if len(ns) != 2 || !strings.Contains(ns[0].Text, "No alert channel") || !strings.Contains(ns[1].Text, "heartbeat") {
-		t.Fatalf("notices: %+v", ns)
+	var text []string
+	for _, n := range ns {
+		text = append(text, n.Text)
+	}
+	all := strings.Join(text, "\n")
+	for _, want := range []string{"No alert channel", "doesn't back itself up", `No recovery kit has been saved for the storage "disk"`, "heartbeat"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("no notice about %q in:\n%s", want, all)
+		}
+	}
+	safetyNetsDone(t, srv)
+	for _, n := range srv.notices() {
+		if strings.Contains(n.Text, "back itself up") || strings.Contains(n.Text, "recovery kit") {
+			t.Errorf("still shown after it was done: %s", n.Text)
+		}
+	}
+}
+
+// safetyNetsDone turns the dashboard backup on and records a recovery-kit
+// download for every storage, as the dashboard does.
+func safetyNetsDone(t *testing.T, srv *Server) {
+	t.Helper()
+	repos, _ := srv.store.Repositories()
+	for _, r := range repos {
+		srv.audit("owner", "download-recovery-kit", fmt.Sprintf("storage %q (#%d) from 127.0.0.1, confirmed with password", r.Name, r.ID))
+	}
+	if err := srv.store.SetSetting(settingDashRepo, itoa(repos[0].ID)); err != nil {
+		t.Fatal(err)
 	}
 }
 
