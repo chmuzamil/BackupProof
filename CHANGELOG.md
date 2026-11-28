@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-28
+
 ### Added
 
 - **App tests are on by default where BackupProof can set them up itself.** When a new item backs up a WordPress or n8n app in Docker and discovery found everything the test needs, the item's restore tests also start the app from the backup and check its pages load. For WordPress that means its files and database are in the backup, the containers stop while copying, and the restore test runs on the same server. For an existing item, the item page offers **Turn on the app test**, or says what's missing.
