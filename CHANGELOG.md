@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-30
+
 ### Added
 
 - **Point-in-time recovery for PostgreSQL and MySQL/MariaDB.** Under **Edit (advanced) → Restore to any moment**, a database item saves its change log between backups (every 5, 15 or 60 minutes, kept 7, 14 or 30 days), and **Restore…** can put the database back as it was at any moment in that time, to the second, into a new database or over the original. The item's page says which moments it can go back to. Each copy of the change log is a signed proof, a gap in it raises an alert, and restore tests replay the saved change log before running the usual checks. MySQL and MariaDB keep their dumps, which now record where they are in the binary log; PostgreSQL 15 and newer is backed up as a copy of the database server's files with its write-ahead log copied through a replication slot. Restores to a moment, and restores of those PostgreSQL backups, need Docker on the server doing them. Agents need 1.2.
