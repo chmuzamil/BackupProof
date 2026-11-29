@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-29
+
 ### Added
 
 - **Each restore test says what it proved.** A passing restore test is one of: **Restore completed** (the data came back from storage and matches the backup exactly), **Data checked** (the database, or your own check, also confirmed what's inside it), or **App verified** (the app also started from the backup and served its pages). It's worked out from the checks the proof already signs, so older proofs get a level too and anyone verifying a proof gets the same answer. It shows on the item page, in the proof history and report, in the weekly summary, in `backupproof proof verify` and in the browser verifier.
