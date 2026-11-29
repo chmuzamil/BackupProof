@@ -20,6 +20,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -384,10 +385,14 @@ func captureMySQL(ctx context.Context, s Spec, b *engine.Builder, start *LogStar
 	if err != nil {
 		return nil, err
 	}
+	dir := ""
+	if out, err := mysqlQuery(ctx, s, "SELECT @@log_bin_basename"); err == nil && strings.TrimSpace(out) != "" && strings.TrimSpace(out) != "NULL" {
+		dir = path.Dir(strings.TrimSpace(out))
+	}
 	for _, f := range todo {
 		log("copying binary log %s (%d bytes)", f.Name, f.Size)
-		if err := copyBinlog(ctx, s, b, f.Name); err != nil {
-			return nil, fmt.Errorf("copying %s (the login needs the REPLICATION SLAVE privilege): %w", f.Name, err)
+		if err := copyBinlog(ctx, s, b, dir, f.Name); err != nil {
+			return nil, fmt.Errorf("copying %s: %w", f.Name, err)
 		}
 		meta.Files = append(meta.Files, f.Name)
 		meta.End = BinlogPos(f.N, f.Size)
@@ -396,13 +401,31 @@ func captureMySQL(ctx context.Context, s Spec, b *engine.Builder, start *LogStar
 	return meta, nil
 }
 
-func copyBinlog(ctx context.Context, s Spec, b *engine.Builder, name string) error {
+// copyBinlog copies one closed binary log file. A closed file never changes,
+// so it's read straight from the database's data folder: through the
+// container, or from this machine's disk. Only a database on another machine
+// needs mysqlbinlog (or mariadb-binlog) here.
+func copyBinlog(ctx context.Context, s Spec, b *engine.Builder, dataDir, name string) error {
 	if !binlogNameRe.MatchString(name) {
 		return fmt.Errorf("unexpected binary log name %q", name)
+	}
+	if dataDir != "" && s.Container != "" {
+		_, err := streamCommand(ctx, b, BinlogStreams+name, toolCmd(ctx, s, nil, "cat", path.Join(dataDir, name)))
+		return err
+	}
+	if dataDir != "" && s.Container == "" {
+		if f, err := os.Open(filepath.Join(filepath.FromSlash(dataDir), name)); err == nil {
+			defer f.Close()
+			_, err = b.AddStream(ctx, BinlogStreams+name, f)
+			return err
+		}
 	}
 	args := append(myConnArgs(s), "--read-from-remote-server")
 	if s.Container != "" {
 		_, err := streamCommand(ctx, b, BinlogStreams+name, toolCmd(ctx, s, myEnv(s), "sh", append([]string{"-c", binlogScript, "sh", name}, myConnArgs(s)...)...))
+		if err != nil {
+			err = fmt.Errorf("%w (the login needs the REPLICATION SLAVE privilege)", err)
+		}
 		return err
 	}
 	dir, err := os.MkdirTemp("", "bp-binlog-*")
@@ -414,9 +437,12 @@ func copyBinlog(ctx context.Context, s Spec, b *engine.Builder, name string) err
 	if _, err := exec.LookPath(tool); err != nil {
 		tool = "mariadb-binlog"
 	}
+	if _, err := exec.LookPath(tool); err != nil {
+		return errors.New("the database is on another machine and this server has no mysqlbinlog to copy its binary log: install the MySQL or MariaDB client tools here")
+	}
 	cmd := toolCmd(ctx, s, myEnv(s), tool, append(args, "--raw", "--result-file="+dir+string(os.PathSeparator), name)...)
 	if _, err := runOutput(cmd); err != nil {
-		return err
+		return fmt.Errorf("%w (the login needs the REPLICATION SLAVE privilege)", err)
 	}
 	f, err := os.Open(filepath.Join(dir, name))
 	if err != nil {

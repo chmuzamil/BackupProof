@@ -337,15 +337,19 @@ func (r *runner) replayBinlogs(ctx context.Context, sb *Sandbox, client string, 
 			}
 			return "nothing changed between the backup and " + target.UTC().Format(time.RFC3339), nil
 		}
-		args := []string{client, "--database=" + db}
 		// The position is in the file the backup was taken in. When nothing
 		// was written to that file after the backup, the copies start with
 		// the next one, and all of it is replayed.
+		startPos := int64(0)
 		if files[0] == source.BinlogFile(lm.Chain, lm.Start) {
-			args = append(args, "--start-position="+fmt.Sprint(source.BinlogOffset(lm.Start)))
+			startPos = source.BinlogOffset(lm.Start)
 		}
 		if client != "mariadb" {
-			args = append(args, "--skip-gtids")
+			return r.replayMySQL(ctx, sb, ls, files, lm, db, startPos, target)
+		}
+		args := []string{client, "--database=" + db}
+		if startPos > 0 {
+			args = append(args, "--start-position="+fmt.Sprint(startPos))
 		}
 		if !target.IsZero() {
 			// Binary log events carry whole seconds: everything in the second
@@ -364,6 +368,45 @@ func (r *runner) replayBinlogs(ctx context.Context, sb *Sandbox, client string, 
 		}
 		return detail, nil
 	})
+}
+
+// stopAt is when binary log replay stops for a moment: events carry whole
+// seconds, so everything in the second asked for is replayed.
+func stopAt(target time.Time) time.Time {
+	if target.IsZero() {
+		return target
+	}
+	return target.UTC().Truncate(time.Second).Add(time.Second)
+}
+
+// replayMySQL replays MySQL binary logs with BackupProof's own reader, as
+// the official MySQL images don't include mysqlbinlog.
+func (r *runner) replayMySQL(ctx context.Context, sb *Sandbox, ls *logSet, files []string, lm *source.LogMeta, db string, startPos int64, target time.Time) (string, error) {
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = filepath.Join(ls.dir, f)
+	}
+	sqlPath := filepath.Join(ls.dir, "replay.sql")
+	out, err := os.Create(sqlPath)
+	if err != nil {
+		return "", err
+	}
+	n, err := source.BinlogToSQL(paths, out, source.BinlogReplay{Database: db, StartPos: startPos, Stop: stopAt(target)})
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading the binary log: %w", err)
+	}
+	_ = os.Chmod(sqlPath, 0o644)
+	if _, err := sb.Exec(ctx, "sh", "-c", "mysql -h127.0.0.1 -uroot < /wal/replay.sql"); err != nil {
+		return "", sb.Explain(ctx, err)
+	}
+	detail := fmt.Sprintf("%d binary log files replayed from %s (%d changes)", len(files), lm.StartText, n)
+	if !target.IsZero() {
+		detail += ", stopped at " + target.UTC().Format(time.RFC3339)
+	}
+	return detail, nil
 }
 
 // RecoverOptions say what RecoverDump puts back.
