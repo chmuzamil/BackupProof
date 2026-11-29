@@ -52,3 +52,14 @@ func TestTruthy(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckTableProblems(t *testing.T) {
+	ok := "shop.orders\tcheck\tstatus\tOK\nshop.logs\tcheck\tnote\tThe storage engine for the table doesn't support check\n"
+	if bad := CheckTableProblems(ok); len(bad) != 0 {
+		t.Errorf("healthy tables: %v", bad)
+	}
+	broken := "shop.orders\tcheck\twarning\tTable is marked as crashed\nshop.orders\tcheck\terror\tCorrupt\nshop.orders\tcheck\tstatus\tCorrupt\n"
+	if bad := CheckTableProblems(broken); len(bad) != 2 {
+		t.Errorf("a corrupt table: %v", bad)
+	}
+}

@@ -212,10 +212,6 @@ func mysqlChecks(ctx context.Context, r *runner, dir string, s snapshot.WithID, 
 		return
 	}
 	defer sb.Remove()
-	check := "mysqlcheck"
-	if client == "mariadb" {
-		check = "mariadb-check"
-	}
 	q := func(sqlText string) (string, error) {
 		return sb.Exec(ctx, client, "-h127.0.0.1", "-uroot", "-N", "-B", "-e", sqlText)
 	}
@@ -227,21 +223,25 @@ func mysqlChecks(ctx context.Context, r *runner, dir string, s snapshot.WithID, 
 		return
 	}
 	r.check("check-table", func() (string, error) {
-		out, err := sb.Exec(ctx, check, "-h127.0.0.1", "-uroot", "--check", "--databases", db)
+		// CHECK TABLE through the client: newer MySQL images don't ship mysqlcheck.
+		names, err := q(fmt.Sprintf("SELECT CONCAT('`', REPLACE(table_schema,'`','``'), '`.`', REPLACE(table_name,'`','``'), '`') FROM information_schema.tables WHERE table_schema='%s' AND table_type='BASE TABLE'",
+			strings.ReplaceAll(db, "'", "''")))
 		if err != nil {
 			return "", err
 		}
-		var bad []string
-		for _, l := range strings.Split(out, "\n") {
-			l = strings.TrimSpace(l)
-			if l != "" && !strings.HasSuffix(l, "OK") && !strings.Contains(l, "doesn't support check") {
-				bad = append(bad, l)
-			}
+		tables := strings.Fields(strings.TrimSpace(names))
+		if len(tables) == 0 {
+			return "no tables", nil
 		}
+		out, err := q("CHECK TABLE " + strings.Join(tables, ", "))
+		if err != nil {
+			return "", err
+		}
+		bad := CheckTableProblems(out)
 		if len(bad) > 0 {
 			return "", fmt.Errorf("%s", strings.Join(bad, "; "))
 		}
-		return "CHECK TABLE reports OK for every table", nil
+		return fmt.Sprintf("CHECK TABLE reports OK for all %d tables", len(tables)), nil
 	})
 	restored := map[string]int64{}
 	r.check("exact-row-counts", func() (string, error) {
@@ -363,4 +363,36 @@ func fileSize(p string) int64 {
 		return fi.Size()
 	}
 	return 0
+}
+
+// CheckTableProblems reads CHECK TABLE output (table, op, message type,
+// message text, tab-separated) and returns the lines reporting a problem.
+// Notes and "doesn't support check" are fine; a table is fine when its last
+// status line says OK.
+func CheckTableProblems(out string) []string {
+	status := map[string]string{}
+	var order []string
+	var bad []string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Split(l, "\t")
+		if len(f) < 4 {
+			continue
+		}
+		table, typ, text := f[0], strings.ToLower(strings.TrimSpace(f[2])), strings.TrimSpace(f[3])
+		switch {
+		case typ == "status":
+			if _, ok := status[table]; !ok {
+				order = append(order, table)
+			}
+			status[table] = text
+		case typ == "error" && !strings.Contains(text, "doesn't support check"):
+			bad = append(bad, table+": "+text)
+		}
+	}
+	for _, t := range order {
+		if st := status[t]; st != "OK" && !strings.Contains(st, "doesn't support check") && st != "Table is already up to date" {
+			bad = append(bad, t+": "+st)
+		}
+	}
+	return bad
 }
