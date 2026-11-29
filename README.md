@@ -443,7 +443,13 @@ What BackupProof doesn't do yet, or does with a limit worth knowing:
 
 ## Roadmap
 
-- Later, as people ask: PostgreSQL point-in-time recovery and MySQL physical backups, MSSQL and Redis, Kubernetes volumes, Windows VSS snapshots, single sign-on (OIDC/LDAP)
+Planned, not yet available. The order can change.
+
+- **1.1: proofs that say what they prove.** Each proof is labelled by what was checked: storage checked, data readable, restore completed or app verified. A regular, recorded drill restores an item onto a fresh server, as if the original were lost.
+- **1.2: point-in-time recovery for PostgreSQL and MySQL/MariaDB.** Continuous WAL and binlog capture, an alert when the log chain breaks, "recoverable to" shown for each database, and restore tests that replay the logs to a chosen time.
+- **1.3: for agencies.** Shared backup settings (schedule, retention, copies) for many items or a whole client, with exceptions shown. Client accounts can request a restore, which an admin approves; it goes only to that client's own servers.
+- **1.4: hosting panels.** Accounts on cPanel/WHM and HestiaCP found and protected one by one (files, databases, mail, DNS, cron jobs and panel settings), each panel account mapped to a client, and restored into the panel or onto a plain server. VPS panels (Virtualizor, SolusVM, VirtFusion) connect the agent when a VPS is created and map its owner to a client. CyberPanel, DirectAdmin, CloudPanel, aaPanel and Plesk follow as people ask.
+- **Later, as people ask:** server groups and labels, bulk enrolment, staged agent upgrades, per-client storage and quotas, versioned API docs, single sign-on (OIDC/LDAP), MSSQL and Redis, Kubernetes volumes, Windows VSS snapshots.
 
 ## Contributing
 
