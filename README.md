@@ -194,6 +194,7 @@ S3 with Object Lock: `--repo 's3://bucket/vault?endpoint=https://s3.eu-central-0
 | **Watches** | A dead-man's-switch watchdog alerts on what *didn't* happen: overdue backups, stale proofs and silent servers, and again when it's fixed. Alerts go to email, Slack, Discord, Mattermost, **Microsoft Teams, Telegram, ntfy, Gotify, Pushover and PagerDuty** (incidents resolve automatically), plus a **weekly summary email**. The server can ping an external heartbeat URL. |
 | **Controls** | Per-server **upload and download speed limits**, a **time window** for scheduled jobs, and **parallel transfers** that adapt to the link (4–32 at once, within a memory cap). **Two-factor sign-in** (authenticator app, recovery codes), **API tokens** for scripts, and an **Activity** page listing who did what. **Clients**, for agencies: people who see only one client's items, and each client's alerts also sent to their own email, webhook, Teams or ntfy. |
 | **Imports** | Existing backups are fetched, decrypted and converted into restore-tested copies that keep their original dates: **GPG / OpenSSL / age** encrypted files in a bucket or folder (archives can be unpacked), **restic** (reusing `/etc/restic/env`), **Kopia**, **BorgBackup**, and files on **Google Drive, Dropbox, OneDrive** and 70+ services via rclone. |
+| **Rehearses** | A **recovery drill** acts out losing a server: everything it backs up is restore-tested on another server, from storage alone, in recovery-plan order, timed end to end, by hand or every 30 or 90 days. |
 | **Exports** | Per-proof bundles and a period **evidence pack** mapped to SOC 2 A1.2/A1.3, ISO 27001 A.8.13, NIST CSF, DORA Art. 12, NIS2 Art. 21 and HIPAA, plus a printable report. |
 
 The dashboard uses plain language ("Restore tested ✓", "Needs attention"), shows each item's last 14 days of proof at a glance, works on phones, has light, dark and automatic themes, supports the keyboard, and follows the [Web Interface Guidelines](https://github.com/vercel-labs/web-interface-guidelines).
@@ -271,6 +272,8 @@ Results appear as ordinary checks in the signed proof, named `app-sandbox-start`
 
 Administrators can use **Servers → Recovery plan** to build a plan for one server to print or download ahead of time: what to restore and in what order, the newest backup that passed a restore test, how long it took, the storage and recovery kit you need, the exact dashboard and command-line steps, and what isn't covered. Steps a person must confirm, including DNS and firewall changes, are kept apart from what the restore test already checked automatically. It never includes passwords, a container's environment or `.env` contents. The same data is at `GET /api/agents/{id}/recovery-plan`.
 
+The same page runs a **recovery drill**, a rehearsal of the plan: every item on the server is restore-tested on another server you choose, one after another in the plan's order, and the whole run is timed. Each item's result is an ordinary signed restore-test proof from the server that ran it; the drill's outcome is written to the ledger, and a failed drill raises an alert. An item that has never been backed up fails the drill. App tests that read a setting from a container on the original server test the data only, and the drill says so. Drills can run every 30 or 90 days, and they don't change an item's own restore-test status. The API is `GET` and `POST /api/agents/{id}/recovery-drills` and `PUT /api/agents/{id}/recovery-drill-plan`.
+
 Plans also say plainly what recovery can't do yet, such as changing DNS, and warn when a Linux server has no **Server settings** item.
 
 ## Server settings
@@ -337,6 +340,7 @@ drill  ──► restore from storage ─► recompute root R' from the bytes on
 ```
 
 - **The content root is unkeyed.** Blob names are keyed MACs, so storage observers learn nothing about the contents. The Merkle root, by contrast, can be recomputed by *anyone* who holds the restored data, so an auditor can match restored data to the signed statement without the repository password.
+- **Each restore test says what it proved:** *restore completed* (the restored data reproduces the root), *data checked* (a database integrity check, row-count reconciliation, assertion or your own command also passed), or *app verified* (the app also started from the backup and its pages answered). The level is worked out from the signed checks, never stored on its own, so a verifier computes it too.
 - **Failures are recorded too.** A failed restore test is signed and ledgered like a passing one. Deleting it breaks the hash chain.
 - **Only verified backups are tested.** A restore test restores the exact snapshot named in the backup proof the server verified from that item's own server, and checks its content root before restoring.
 - **Separation of duties.** An item can name a different server for restore tests. That server restores using only the repository and its own signing key.

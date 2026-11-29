@@ -998,6 +998,9 @@ func printReport(r *proof.Report) {
 	if r.Passed != nil {
 		fmt.Printf("  drill     passed=%v\n", *r.Passed)
 	}
+	if r.Level != "" {
+		fmt.Printf("  proved    %s\n", proof.LevelWords[r.Level])
+	}
 	if r.LedgerSeq > 0 {
 		fmt.Printf("  ledger    entry #%d, chained to signed checkpoint #%d\n", r.LedgerSeq, r.CheckpointSeq)
 	}

@@ -111,6 +111,10 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 				if ferr := s.store.FinishJob(job.ID, a.ID, false, err.Error(), nil); ferr != nil {
 					s.log.Printf("job #%d: could not record failure: %v", job.ID, ferr)
 				}
+				if job.Kind == recoveryDrillKind {
+					s.recoveryJobDone(job) // the drill reports it
+					continue
+				}
 				sid := job.SourceID
 				s.alert(failKind(job.Kind), &sid, nil, fmt.Sprintf("A %s couldn't start: %v", plainKind(job.Kind), err))
 				continue
@@ -144,7 +148,7 @@ func (s *Server) buildLease(job *Job) (*protocol.Lease, error) {
 		return nil, fmt.Errorf("listing restore-tested snapshots: %w", err)
 	}
 	spec := src.Spec
-	if job.Kind == "drill" || job.Kind == copyDrillKind {
+	if job.Kind == "drill" || job.Kind == copyDrillKind || job.Kind == recoveryDrillKind {
 		spec = spec.Redacted() // a restore test only touches the storage and its own sandbox
 	}
 	lease := &protocol.Lease{
@@ -178,6 +182,11 @@ func (s *Server) buildLease(job *Job) (*protocol.Lease, error) {
 	}
 	if job.Kind == copyDrillKind {
 		if err := s.copyDrillLease(job, src, lease); err != nil {
+			return nil, err
+		}
+	}
+	if job.Kind == recoveryDrillKind {
+		if err := s.recoveryDrillLease(job, src, lease); err != nil {
 			return nil, err
 		}
 	}
@@ -275,7 +284,7 @@ func (s *Server) handleAttest(w http.ResponseWriter, r *http.Request) {
 	}
 	wantType := map[string]string{"backup": proof.PredicateBackup, "drill": proof.PredicateDrill, "copy": proof.PredicateCopy}[req.Kind]
 	agentKind := job.Kind
-	if job.Kind == copyDrillKind {
+	if job.Kind == copyDrillKind || job.Kind == recoveryDrillKind {
 		agentKind = "drill" // agents run these as ordinary restore tests
 	}
 	if st.PredicateType != wantType || req.Kind != agentKind {
@@ -323,6 +332,13 @@ func (s *Server) handleAttest(w http.ResponseWriter, r *http.Request) {
 		}
 		repoRow, recordKind = p.RepoID, copyDrillKind
 	}
+	if job.Kind == recoveryDrillKind {
+		if _, err := s.checkRecoveryDrill(job, st, req.SnapshotID); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		recordKind = recoveryDrillKind
+	}
 	if err := s.store.SetRepoID(repoRow, pred.RepoID); err != nil {
 		s.log.Printf("repository #%d: could not record repository ID: %v", repoRow, err)
 	}
@@ -339,6 +355,8 @@ func (s *Server) handleAttest(w http.ResponseWriter, r *http.Request) {
 	}
 	if job.Kind == copyDrillKind {
 		s.copyDrillOutcome(src, passed, pred.Checks)
+	} else if job.Kind == recoveryDrillKind {
+		s.recordRecoveryProof(job, row)
 	} else if req.Kind == "drill" {
 		if passed {
 			s.resolve("drill-failed", &sid, nil)
@@ -402,6 +420,12 @@ func (s *Server) handleFinish(w http.ResponseWriter, r *http.Request) {
 			res = "failed: " + req.Error
 		}
 		s.audit("server "+a.Name, job.Kind+"-done", fmt.Sprintf("job #%d %s", id, res))
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	if job.Kind == recoveryDrillKind {
+		// Rehearsals don't raise an item's alerts: the drill reports them.
+		s.recoveryJobDone(job)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	}

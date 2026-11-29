@@ -42,6 +42,11 @@ feature existed:
 | Evidence packs | dashboard | 0.2.0 |
 | RFC 3161 timestamps | dashboard | 0.2.0 |
 
+Restore tests in a recovery drill (from 1.1.0) are ordinary restore-test
+proofs, listed with the kind `recovery-drill`. What a restore test proved
+(restore completed, data checked, app verified) is worked out from its signed
+checks, so proofs made before 1.1.0 get it too.
+
 Failed restore tests are proofs too: a signed record that the test failed must
 verify just like a passing one.
 

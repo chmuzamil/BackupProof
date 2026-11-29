@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Each restore test says what it proved.** A passing restore test is one of: **Restore completed** (the data came back from storage and matches the backup exactly), **Data checked** (the database, or your own check, also confirmed what's inside it), or **App verified** (the app also started from the backup and served its pages). It's worked out from the checks the proof already signs, so older proofs get a level too and anyone verifying a proof gets the same answer. It shows on the item page, in the proof history and report, in the weekly summary, in `backupproof proof verify` and in the browser verifier.
+- **Recovery drills.** On a server's recovery plan page, **Run a recovery drill** acts out losing that server: every item it backs up is restore-tested on another server, from storage alone, in the plan's order, and the whole run is timed. Each item's result is a signed restore-test proof from the server that ran it, and the drill's outcome is written to the ledger. An item that has never been backed up fails the drill, and a failed drill raises an alert. Drills can run by themselves every 30 or 90 days. They don't change an item's own restore-test status. The printed recovery plan says what the latest drill showed.
+
 ## [1.0.0] - 2026-11-28
 
 ### Added

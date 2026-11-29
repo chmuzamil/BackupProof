@@ -43,8 +43,10 @@ type Report struct {
 	TimestampTSA  string          `json:"timestampTsa,omitempty"`
 	Predicate     json.RawMessage `json:"predicate"`
 	Passed        *bool           `json:"passed,omitempty"`
-	Warnings      []string        `json:"warnings,omitempty"`
-	Errors        []string        `json:"errors,omitempty"`
+	// Level is what a restore test proved (see DrillPredicate.Level).
+	Level    string   `json:"level,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+	Errors   []string `json:"errors,omitempty"`
 }
 
 func VerifyBundle(b *Bundle, opts VerifyOptions) *Report {
@@ -84,6 +86,10 @@ func VerifyBundle(b *Bundle, opts VerifyOptions) *Report {
 		if json.Unmarshal(st.Predicate, &p) == nil {
 			passed := p.Passed && p.RestoredRoot == p.ExpectedRoot && p.ExpectedRoot == st.Subject[0].Digest["blake3"]
 			r.Passed = &passed
+			r.Level = LevelFailed
+			if passed {
+				r.Level = p.Level()
+			}
 			if p.Passed && !passed {
 				fail("drill claims success but restored root does not match the subject digest")
 			}

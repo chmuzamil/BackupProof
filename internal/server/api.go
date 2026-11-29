@@ -134,6 +134,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/agents", s.auth("auditor", s.handleListAgents))
 	mux.HandleFunc("GET /api/agents/{id}/recovery-plan", s.auth("admin", s.handleRecoveryPlan))
+	mux.HandleFunc("GET /api/agents/{id}/recovery-drills", s.auth("auditor", s.handleRecoveryDrills))
+	mux.HandleFunc("POST /api/agents/{id}/recovery-drills", s.auth("operator", s.handleStartRecoveryDrill))
+	mux.HandleFunc("PUT /api/agents/{id}/recovery-drill-plan", s.auth("admin", s.handleSetRecoveryDrillPlan))
 	mux.HandleFunc("POST /api/agents/enroll-token", s.auth("admin", s.handleEnrollToken))
 	mux.HandleFunc("POST /api/agents/{id}/revoke", s.auth("admin", s.handleRevokeAgent))
 	mux.HandleFunc("DELETE /api/agents/{id}", s.auth("admin", s.handleRemoveAgent))
@@ -302,7 +305,7 @@ func (s *Server) sourceStatus(src Source, agents map[int64]string, repos map[int
 		st.LastCopyTest = s.store.LastProof(src.ID, copyDrillKind, false)
 	}
 	for _, state := range []string{"running", "queued"} {
-		for _, kind := range []string{"backup", "drill", "check", copyDrillKind} {
+		for _, kind := range []string{"backup", "drill", "check", copyDrillKind, recoveryDrillKind} {
 			if j := s.store.LastJob(src.ID, kind, state); j != nil && st.Running == nil {
 				st.Running = j
 			}

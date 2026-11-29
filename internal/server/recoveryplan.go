@@ -61,6 +61,8 @@ type recoveryPlan struct {
 	Hostname  string `json:"hostname,omitempty"`
 	OS        string `json:"os,omitempty"`
 	OrderNote string `json:"orderNote"`
+	// Rehearsal is what the latest recovery drill of this server showed.
+	Rehearsal string `json:"rehearsal"`
 
 	Items    []planItem    `json:"items"`
 	Storages []planStorage `json:"storages"`
@@ -299,6 +301,7 @@ func (s *Server) buildRecoveryPlan(a *Agent, at time.Time) (*recoveryPlan, error
 		}
 		plan.Storages = append(plan.Storages, ps)
 	}
+	plan.Rehearsal = s.rehearsalWords(a.ID)
 	plan.BeforeYouStart = planBeforeYouStart
 	plan.DNSAndFirewall = append([]string(nil), planDNSAndFirewall...)
 	settings := false
@@ -512,6 +515,10 @@ func (p *recoveryPlan) markdown() string {
 	}
 	line("Made: %s. The tested backups below change as new tests pass, so refresh this plan regularly.", p.Generated)
 	line("")
+	if p.Rehearsal != "" {
+		line("Rehearsal: %s", p.Rehearsal)
+		line("")
+	}
 	if len(p.Warnings) > 0 {
 		line("## Warnings")
 		line("")

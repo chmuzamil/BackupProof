@@ -88,6 +88,10 @@ CREATE TABLE IF NOT EXISTS notify_outbox (
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS clients (
   id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, notify TEXT NOT NULL DEFAULT '{}', created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS recovery_drills (
+  id INTEGER PRIMARY KEY, agent_id INTEGER NOT NULL, tester_id INTEGER NOT NULL, trigger TEXT NOT NULL,
+  created TEXT NOT NULL, finished TEXT, passed INTEGER, total_ms INTEGER, items TEXT NOT NULL, ledger_seq INTEGER);
+CREATE INDEX IF NOT EXISTS recovery_drills_agent ON recovery_drills(agent_id, id);
 ` + tlogSchema
 
 // addedColumns are columns added after 0.9, for databases made before them.

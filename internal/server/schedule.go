@@ -76,6 +76,10 @@ func (s *Server) tick(now time.Time) {
 			s.audit("scheduler", j.Kind+"-done", fmt.Sprintf("job #%d failed: the server running it stopped responding", j.ID))
 			continue
 		}
+		if j.Kind == recoveryDrillKind {
+			s.recoveryJobDone(&j)
+			continue
+		}
 		sid := j.SourceID
 		s.alert(failKind(j.Kind), &sid, nil, fmt.Sprintf("A %s stopped because the server running it stopped responding.", plainKind(j.Kind)))
 	}
@@ -119,6 +123,7 @@ func (s *Server) tick(now time.Time) {
 	s.watchdog(now, sources)
 	s.scheduleChecks(now, sources)
 	s.scheduleCopyTests(now, sources)
+	s.scheduleRecoveryDrills(now)
 	s.scheduleDashboardBackup(now)
 	s.scheduleCheckpoint(now)
 	s.maybeSendWeeklyReport(now)
@@ -207,7 +212,7 @@ func since(last, created, now time.Time) string {
 }
 
 func plainKind(k string) string {
-	return map[string]string{"backup": "backup", "drill": "restore test", "check": "storage check", "copy": "copy to the second storage", copyDrillKind: "restore test of the second copy"}[k]
+	return map[string]string{"backup": "backup", "drill": "restore test", "check": "storage check", "copy": "copy to the second storage", copyDrillKind: "restore test of the second copy", recoveryDrillKind: "recovery drill"}[k]
 }
 
 // failKind is the alert a failed job of this kind raises. Each kind has its

@@ -102,8 +102,10 @@ type SourceSummary struct {
 	DrillsFailed     int        `json:"drillsFailed"`
 	Timestamped      int        `json:"timestamped"`
 	LastPassingDrill *time.Time `json:"lastPassingDrill,omitempty"`
-	MedianRTOMs      int64      `json:"medianRtoMs,omitempty"`
-	MaxRTOMs         int64      `json:"maxRtoMs,omitempty"`
+	// LastLevel is what the newest passing restore test proved.
+	LastLevel   string `json:"lastLevel,omitempty"`
+	MedianRTOMs int64  `json:"medianRtoMs,omitempty"`
+	MaxRTOMs    int64  `json:"maxRtoMs,omitempty"`
 }
 
 type EvidencePack struct {
@@ -123,15 +125,17 @@ type EvidencePack struct {
 }
 
 type PackProof struct {
-	Kind       string           `json:"kind"`
-	Source     string           `json:"source"`
-	SnapshotID string           `json:"snapshotId"`
-	Passed     bool             `json:"passed"`
-	RTOMs      *int64           `json:"rtoMs,omitempty"`
-	LedgerSeq  int64            `json:"ledgerSeq"`
-	Signer     string           `json:"signer"`
-	Envelope   *proof.Envelope  `json:"envelope"`
-	Timestamp  *proof.Timestamp `json:"timestamp,omitempty"`
+	Kind       string `json:"kind"`
+	Source     string `json:"source"`
+	SnapshotID string `json:"snapshotId"`
+	Passed     bool   `json:"passed"`
+	RTOMs      *int64 `json:"rtoMs,omitempty"`
+	// Level is what a restore test proved, from its signed checks.
+	Level     string           `json:"level,omitempty"`
+	LedgerSeq int64            `json:"ledgerSeq"`
+	Signer    string           `json:"signer"`
+	Envelope  *proof.Envelope  `json:"envelope"`
+	Timestamp *proof.Timestamp `json:"timestamp,omitempty"`
 }
 
 func parseRange(r *http.Request) (time.Time, time.Time, error) {
@@ -184,7 +188,7 @@ func (s *Server) buildEvidenceFor(from, to time.Time, ids map[int64]bool) (*Evid
 	var minSeq int64
 	for _, p := range rows {
 		pack.Proofs = append(pack.Proofs, PackProof{Kind: p.Kind, Source: p.SourceName, SnapshotID: p.SnapshotID, Passed: p.Passed,
-			RTOMs: p.RTOMs, LedgerSeq: p.LedgerSeq, Signer: p.Signer, Envelope: p.Envelope, Timestamp: p.Timestamp})
+			RTOMs: p.RTOMs, Level: p.Level, LedgerSeq: p.LedgerSeq, Signer: p.Signer, Envelope: p.Envelope, Timestamp: p.Timestamp})
 		if minSeq == 0 || p.LedgerSeq < minSeq {
 			minSeq = p.LedgerSeq
 		}
@@ -213,6 +217,7 @@ func (s *Server) buildEvidenceFor(from, to time.Time, ids map[int64]bool) (*Evid
 				t, _ := time.Parse(time.RFC3339Nano, p.Created)
 				if sum.LastPassingDrill == nil || t.After(*sum.LastPassingDrill) {
 					sum.LastPassingDrill = &t
+					sum.LastLevel = p.Level
 				}
 				if p.RTOMs != nil {
 					rtos[p.SourceName] = append(rtos[p.SourceName], *p.RTOMs)
@@ -279,6 +284,7 @@ var reportTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 		return t.Format("2006-01-02 15:04 MST")
 	},
 	"shortid": short,
+	"level":   func(l string) string { return proof.LevelWords[l] },
 }).Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Recoverability Evidence Report</title>
 <style>
@@ -293,18 +299,18 @@ code{font:12px ui-monospace,monospace;word-break:break-all}.wrap{overflow-x:auto
 <div class="muted">Period {{date .From}} – {{date .To}} · generated {{.GeneratedAt.Format "2006-01-02 15:04 MST"}} · {{.Server}} · {{.Engine}}</div>
 
 <h2>Summary by source</h2><div class="wrap"><table>
-<tr><th>Source</th><th>Kind</th><th>Backups</th><th>Drills passed</th><th>Drills failed</th><th>Last proven restore</th><th>Median RTO</th><th>Max RTO</th><th>RFC 3161 timestamped</th></tr>
-{{range .Summary}}<tr><td>{{.Source}}</td><td>{{.Kind}}</td><td>{{.Backups}}</td><td class="ok">{{.DrillsPassed}}</td><td class="{{if .DrillsFailed}}bad{{end}}">{{.DrillsFailed}}</td><td>{{tptr .LastPassingDrill}}</td><td>{{durv .MedianRTOMs}}</td><td>{{durv .MaxRTOMs}}</td><td>{{.Timestamped}}</td></tr>
-{{else}}<tr><td colspan="9" class="muted">No proofs recorded in this period.</td></tr>{{end}}
+<tr><th>Source</th><th>Kind</th><th>Backups</th><th>Drills passed</th><th>Drills failed</th><th>Last proven restore</th><th>Proved</th><th>Median RTO</th><th>Max RTO</th><th>RFC 3161 timestamped</th></tr>
+{{range .Summary}}<tr><td>{{.Source}}</td><td>{{.Kind}}</td><td>{{.Backups}}</td><td class="ok">{{.DrillsPassed}}</td><td class="{{if .DrillsFailed}}bad{{end}}">{{.DrillsFailed}}</td><td>{{tptr .LastPassingDrill}}</td><td>{{level .LastLevel}}</td><td>{{durv .MedianRTOMs}}</td><td>{{durv .MaxRTOMs}}</td><td>{{.Timestamped}}</td></tr>
+{{else}}<tr><td colspan="10" class="muted">No proofs recorded in this period.</td></tr>{{end}}
 </table></div>
 
 <h2>Control mapping</h2><div class="wrap"><table><tr><th>Framework</th><th>Control</th><th>Requirement</th><th>Evidence provided</th></tr>
 {{range .Controls}}<tr><td>{{.Framework}}</td><td>{{.ID}}</td><td>{{.Summary}}</td><td>{{.Evidence}}</td></tr>{{end}}
 </table></div>
 
-<h2>Attestations</h2><div class="wrap"><table><tr><th>Ledger #</th><th>Type</th><th>Source</th><th>Snapshot</th><th>Result</th><th>RTO</th><th>Signer</th><th>Trusted time</th></tr>
+<h2>Attestations</h2><div class="wrap"><table><tr><th>Ledger #</th><th>Type</th><th>Source</th><th>Snapshot</th><th>Result</th><th>Proved</th><th>RTO</th><th>Signer</th><th>Trusted time</th></tr>
 {{range .Proofs}}<tr><td>{{.LedgerSeq}}</td><td>{{.Kind}}</td><td>{{.Source}}</td><td><code>{{shortid .SnapshotID}}</code></td>
-<td>{{if .Passed}}<span class="ok">pass</span>{{else}}<span class="bad">FAIL</span>{{end}}</td><td>{{dur .RTOMs}}</td><td>{{.Signer}}</td>
+<td>{{if .Passed}}<span class="ok">pass</span>{{else}}<span class="bad">FAIL</span>{{end}}</td><td>{{if .Passed}}{{level .Level}}{{end}}</td><td>{{dur .RTOMs}}</td><td>{{.Signer}}</td>
 <td>{{if .Timestamp}}{{.Timestamp.Time.Format "2006-01-02 15:04 MST"}}{{else}}<span class="muted">—</span>{{end}}</td></tr>{{end}}
 </table></div>
 
@@ -350,7 +356,7 @@ func packRowMatches(p PackProof) error {
 		return err
 	}
 	want := map[string]string{"backup": proof.PredicateBackup, "drill": proof.PredicateDrill,
-		copyDrillKind: proof.PredicateDrill, "copy": proof.PredicateCopy}[p.Kind]
+		copyDrillKind: proof.PredicateDrill, recoveryDrillKind: proof.PredicateDrill, "copy": proof.PredicateCopy}[p.Kind]
 	if want == "" || st.PredicateType != want {
 		return fmt.Errorf("listed as %q but the signed statement is %s", p.Kind, st.PredicateType)
 	}

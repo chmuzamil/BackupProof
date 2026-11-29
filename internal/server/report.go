@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/chmuzamil/backupproof/internal/proof"
 )
 
 // The weekly summary: one email a week with what was backed up and
@@ -17,6 +19,8 @@ type reportRow struct {
 	Backups, BackupsFailed int
 	Tests, TestsFailed     int
 	LastPass               *time.Time
+	// Level is what the newest passing restore test proved.
+	Level string
 }
 
 type weeklyReport struct {
@@ -62,6 +66,7 @@ func (s *Server) buildWeeklyReport(now time.Time) (*weeklyReport, error) {
 				} else if row.LastPass == nil || t.After(*row.LastPass) {
 					tt := t
 					row.LastPass = &tt
+					row.Level = p.Level
 				}
 			}
 		}
@@ -97,6 +102,9 @@ func (r *weeklyReport) text(dashboard string) string {
 		fmt.Fprintf(&b, "%s — %s\n  %d backups (%d failed), %d restore tests (%d failed)", row.Name, row.Status, row.Backups, row.BackupsFailed, row.Tests, row.TestsFailed)
 		if row.LastPass != nil {
 			fmt.Fprintf(&b, ", last passed %s", row.LastPass.Local().Format("Mon 2 Jan 15:04"))
+			if w := proof.LevelWords[row.Level]; w != "" {
+				fmt.Fprintf(&b, " (%s)", strings.ToLower(w))
+			}
 		}
 		b.WriteString("\n")
 	}
@@ -130,8 +138,8 @@ func (r *weeklyReport) html(dashboard string) string {
 		case "Not tested yet":
 			color = "#56607a"
 		}
-		fmt.Fprintf(&b, `<tr style="border-top:1px solid #d9dfec"><td style="padding:10px;font-weight:600">%s</td><td style="padding:10px;color:%s">%s</td><td style="padding:10px">%d%s</td><td style="padding:10px">%d%s</td></tr>`,
-			e(row.Name), color, e(row.Status), row.Backups, failed(row.BackupsFailed), row.Tests, failed(row.TestsFailed))
+		fmt.Fprintf(&b, `<tr style="border-top:1px solid #d9dfec"><td style="padding:10px;font-weight:600">%s</td><td style="padding:10px;color:%s">%s%s</td><td style="padding:10px">%d%s</td><td style="padding:10px">%d%s</td></tr>`,
+			e(row.Name), color, e(row.Status), levelNote(row.Level), row.Backups, failed(row.BackupsFailed), row.Tests, failed(row.TestsFailed))
 	}
 	b.WriteString(`</table>`)
 	if len(r.OpenAlerts) > 0 {
@@ -146,6 +154,15 @@ func (r *weeklyReport) html(dashboard string) string {
 	}
 	b.WriteString(`<p style="color:#56607a;font-size:12px">You get this summary because it's turned on in BackupProof's Settings.</p></div></body></html>`)
 	return b.String()
+}
+
+// levelNote is what the newest passing restore test proved, under the status.
+func levelNote(level string) string {
+	w := proof.LevelWords[level]
+	if w == "" || level == proof.LevelFailed {
+		return ""
+	}
+	return `<br><span style="color:#56607a;font-size:12px">` + html.EscapeString(w) + `</span>`
 }
 
 func failed(n int) string {

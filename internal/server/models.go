@@ -571,6 +571,8 @@ type ProofRow struct {
 	Signer     string           `json:"signer"`
 	Created    string           `json:"created"`
 	Predicate  json.RawMessage  `json:"predicate,omitempty"`
+	// Level is what a restore test proved, worked out from its signed checks.
+	Level string `json:"level,omitempty"`
 }
 
 func insertProof(tx *sql.Tx, p *ProofRow) error {
@@ -579,8 +581,12 @@ func insertProof(tx *sql.Tx, p *ProofRow) error {
 	if p.Timestamp != nil {
 		ts, _ = json.Marshal(p.Timestamp)
 	}
-	_, err := tx.Exec(`INSERT INTO proofs(kind,source_id,source_name,snapshot_id,passed,rto_ms,envelope,timestamp,ledger_seq,signer,created)
+	res, err := tx.Exec(`INSERT INTO proofs(kind,source_id,source_name,snapshot_id,passed,rto_ms,envelope,timestamp,ledger_seq,signer,created)
 VALUES(?,?,?,?,?,?,?,?,?,?,?)`, p.Kind, p.SourceID, p.SourceName, p.SnapshotID, p.Passed, p.RTOMs, string(env), nullStr(ts), p.LedgerSeq, p.Signer, now())
+	if err != nil {
+		return err
+	}
+	p.ID, err = res.LastInsertId()
 	return err
 }
 
@@ -613,6 +619,12 @@ func scanProof(row interface{ Scan(...any) error }, full bool) (*ProofRow, error
 	}
 	if st, err := proof.ParseStatement(&e); err == nil {
 		p.Predicate = st.Predicate
+		if st.PredicateType == proof.PredicateDrill {
+			var d proof.DrillPredicate
+			if json.Unmarshal(st.Predicate, &d) == nil {
+				p.Level = d.Level()
+			}
+		}
 	}
 	if ts.Valid {
 		p.Timestamp = &proof.Timestamp{}

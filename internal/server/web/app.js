@@ -261,6 +261,14 @@ function icon(name, cls = '') {
 
 // ------------------------------------------------------------- vocabulary
 
+// What a passing restore test proved, worked out from its signed checks.
+const LEVELS = {
+  restored: { label: 'Restore completed', help: 'The data came back from storage into a separate place and matches the backup exactly.' },
+  'data-checked': { label: 'Data checked', help: 'The data came back, and the database (or your own check) confirmed what’s inside it.' },
+  'app-verified': { label: 'App verified', help: 'The data came back, and the app started from the backup and served its pages.' },
+};
+function levelWords(p) { return p && p.passed && LEVELS[p.level] ? LEVELS[p.level].label : ''; }
+
 const STATUS = {
   proven: { cls: 'ok', label: 'Restore tested ✓', help: 'The latest restore test passed recently, so this backup is known to work.' },
   unproven: { cls: '', label: 'Not tested yet', help: 'No restore test has passed yet.' },
@@ -268,7 +276,7 @@ const STATUS = {
   failing: { cls: 'bad', label: 'Problem', help: 'The last backup or restore test failed.' },
 };
 
-const JOB_WORDS = { backup: 'Backup', drill: 'Restore test', check: 'Storage health check', maintain: 'Cleanup', copy: 'Copy to second storage', 'copy-drill': 'Restore test of second copy', restore: 'Restore', 'restore-db': 'Database restore' };
+const JOB_WORDS = { backup: 'Backup', drill: 'Restore test', check: 'Storage health check', maintain: 'Cleanup', copy: 'Copy to second storage', 'copy-drill': 'Restore test of second copy', 'recovery-drill': 'Recovery drill', restore: 'Restore', 'restore-db': 'Database restore' };
 function jobWord(kind, isImport) { return kind === 'backup' && isImport ? 'Conversion' : JOB_WORDS[kind] || kind; }
 const STATE_WORDS = { queued: 'Waiting', running: 'Running', succeeded: 'Done ✓', failed: 'Failed' };
 
@@ -407,6 +415,7 @@ const ALERT_WORDS = {
   'check-failed': 'Storage check failed', 'copy-failed': 'Copy to second storage failed',
   'rpo-missed': 'Data-loss limit passed', 'rto-missed': 'Restore-time limit passed',
   'copy-drill-failed': 'Restore test of second copy failed',
+  'recovery-drill-failed': 'Recovery drill failed',
   'app-test-failed': 'App test failed',
   'backup-failed': 'Backup failed', 'backup-warnings': 'Backup incomplete',
   'maintenance-failed': 'Old backups not cleaned up', 'backup-anomaly': 'Backup looks unusual',
@@ -1311,7 +1320,7 @@ function itemCard(s, days, removable) {
       statusLine(s) ? h('p', { class: 'item-reason' }, statusLine(s)) : null,
       h('div', { class: 'item-facts' },
         h('span', null, h('span', { class: 'fact-l' }, isImp ? 'Last conversion ' : 'Last backup '), lb ? [timeEl(lb.created), lb.passed === false ? h('span', { class: 'fact-bad' }, ' (failed)') : ''] : h('span', { class: 'muted' }, 'not yet')),
-        h('span', null, h('span', { class: 'fact-l' }, 'Last restore test '), ld ? [h('span', { class: ld.passed ? 'fact-ok' : 'fact-bad' }, ld.passed ? 'passed ' : 'failed '), timeEl(ld.created)] : h('span', { class: 'muted' }, 'not yet'))),
+        h('span', null, h('span', { class: 'fact-l' }, 'Last restore test '), ld ? [h('span', { class: ld.passed ? 'fact-ok' : 'fact-bad' }, ld.passed ? 'passed ' : 'failed '), timeEl(ld.created), levelWords(ld) ? h('span', { class: 'muted' }, ' · ' + levelWords(ld)) : ''] : h('span', { class: 'muted' }, 'not yet'))),
       runningLine(s.running, isImp)),
     h('div', { class: 'item-tape' }, proofTape(days), h('span', { class: 'tape-cap' }, `Last ${TAPE_DAYS} days`)),
     h('div', { class: 'item-actions' }, runButtons(src.id, s.running, null, false, isImp, src.name),
@@ -1703,6 +1712,7 @@ async function pageSource(id) {
       h('dd', null, backup ? [timeEl(backup.created), backup.passed === false ? ' — failed' : '', bp.bytes != null ? ` · ${bytes(bp.bytes)}` : '', bp.entries != null ? ` · ${plural(bp.entries, 'file')}` : ''] : 'not yet'),
       h('dt', null, 'Last restore test'),
       h('dd', null, drill ? [h('span', { class: drill.passed ? 'fact-ok' : 'fact-bad' }, drill.passed ? 'passed ' : 'failed '), timeEl(drill.created)] : 'not yet'),
+      levelWords(drill) ? [h('dt', null, 'It proved'), h('dd', null, levelWords(drill), h('div', { class: 'muted small' }, LEVELS[drill.level].help))] : null,
       h('dt', null, 'Time to restore'), h('dd', null, rto != null ? durWords(rto) : '—'),
       downloadFacts(st.restoreDownload),
       h('dt', null, isImp ? 'Converts' : 'Backs up'), h('dd', null, cronWords(src.backupCron), src.nextBackup && src.backupCron !== 'manual' ? [' (next ', timeEl(src.nextBackup), ')'] : ''),
@@ -1832,12 +1842,12 @@ async function showJobLog(box, sourceId, jobId, isImport) {
 
 function proofRow(p, headers, withSource) {
   const rto = p.rtoMs != null ? p.rtoMs : null;
-  const what = p.kind === 'drill' ? 'Restore test' : p.kind === 'backup' ? 'Backup' : p.kind === 'copy' ? 'Copy in second storage' : p.kind === 'copy-drill' ? 'Restore test of second copy' : p.kind;
+  const what = p.kind === 'drill' ? 'Restore test' : p.kind === 'backup' ? 'Backup' : p.kind === 'copy' ? 'Copy in second storage' : p.kind === 'copy-drill' ? 'Restore test of second copy' : p.kind === 'recovery-drill' ? 'Recovery drill' : p.kind;
   const ctx = `${what} proof${p.sourceName ? ' for ' + p.sourceName : ''}, ${absTime(p.created)}`;
   const cells = [
     timeEl(p.created),
     what,
-    passPill(p.passed),
+    [passPill(p.passed), levelWords(p) ? h('div', { class: 'muted small' }, levelWords(p)) : null],
     rto != null ? durWords(rto) : '—',
     h('div', { class: 'btns' }, btn('View', busy(() => viewProof(p.id), 'Opening…'), 'sm', { 'aria-label': 'View ' + ctx }),
       isClient() ? null : h('a', { class: 'btn sm', href: `/api/proofs/${p.id}/bundle`, download: `proof-${p.id}.json`, 'aria-label': 'Download ' + ctx }, 'Download')),
@@ -1851,12 +1861,13 @@ function hostOf(u) { try { return new URL(u).host; } catch { return u || ''; } }
 async function viewProof(id) {
   const p = await api(`/proofs/${id}`);
   const env = p.envelope || {};
-  const what = p.kind === 'drill' ? 'Restore test' : p.kind === 'backup' ? 'Backup' : p.kind === 'copy' ? 'Copy in second storage' : p.kind === 'copy-drill' ? 'Restore test of second copy' : p.kind;
+  const what = p.kind === 'drill' ? 'Restore test' : p.kind === 'backup' ? 'Backup' : p.kind === 'copy' ? 'Copy in second storage' : p.kind === 'copy-drill' ? 'Restore test of second copy' : p.kind === 'recovery-drill' ? 'Recovery drill' : p.kind;
   modal(`Proof: ${what}`, h('div', null,
     h('p', { class: 'muted small' }, 'A tamper-proof record that this really happened. Anyone with the public keys can check it, even without this dashboard.'),
     h('dl', { class: 'kv' },
       h('dt', null, 'Item'), h('dd', null, p.sourceName || '—'),
       h('dt', null, 'Result'), h('dd', null, passPill(p.passed)),
+      levelWords(p) ? [h('dt', null, 'It proved'), h('dd', null, levelWords(p), h('div', { class: 'muted small' }, LEVELS[p.level].help))] : null,
       h('dt', null, 'When'), h('dd', null, absTime(p.created)),
       p.rtoMs != null ? [h('dt', null, 'Time to restore'), h('dd', null, durWords(p.rtoMs))] : null,
       h('dt', null, 'Signed by'), h('dd', null, p.signer || '—'),
@@ -3440,7 +3451,7 @@ async function pageAgents() {
         h('dt', null, 'Version'), h('dd', { translate: 'no' }, a.version || '—'),
         h('dt', null, 'Key ID'), h('dd', null, h('code', { class: 'break' }, a.keyId || short(a.publicKey, 16))),
         h('dt', null, 'Connected'), h('dd', null, absTime(a.created)))),
-      isAdmin() && !a.revoked ? h('div', { class: 'form-actions start' }, h('a', { class: 'btn sm', href: `#/agents/${a.id}/recovery-plan`, 'aria-label': 'Recovery plan for ' + a.name }, 'Recovery plan')) : null,
+      isAdmin() && !a.revoked ? h('div', { class: 'form-actions start' }, h('a', { class: 'btn sm', href: `#/agents/${a.id}/recovery-plan`, 'aria-label': 'Recovery plan for ' + a.name }, 'Recovery plan and drill')) : null,
       isAdmin() && !a.revoked && !a.builtin ? h('div', { class: 'form-actions' }, btn('Disconnect', busy(async () => {
         if (!(await confirmDlg(`Disconnect “${a.name}”? It immediately loses access and must be connected again with a new code. Its past proofs stay valid.`, 'Disconnect'))) return;
         await post(`/agents/${a.id}/revoke`); toast('Server disconnected', 'ok'); reload();
@@ -3535,8 +3546,55 @@ async function connectModal() {
 
 // ------------------------------------------------------- recovery plan
 
+const DRILL_ITEM = { queued: 'Waiting', running: 'Running', passed: 'Came back', failed: 'Didn’t come back' };
+
+// recoveryDrillCard rehearses the plan: every item of the server restored
+// from storage on another server, in the plan's order, and timed.
+async function recoveryDrillCard(id) {
+  const [{ plan, drills }, agents] = await Promise.all([api(`/agents/${id}/recovery-drills`), api('/agents')]);
+  const others = (agents || []).filter((a) => a.id !== id && !a.revoked);
+  const last = drills[0];
+  if (last && !last.finished) every(5000, autoRefresh);
+  const items = (d) => table(['Item', 'Result', 'It proved', 'Time to restore'], d.items.map((it) => tr([
+    h('div', null, h('a', { href: `#/sources/${it.sourceId}` }, it.name), it.note ? h('div', { class: 'hint' }, it.note) : null),
+    h('div', null, h('span', { class: 'pill ' + (it.state === 'passed' ? 'ok' : it.state === 'failed' ? 'bad' : '') }, DRILL_ITEM[it.state] || it.state),
+      it.error ? h('div', { class: 'detail small' }, it.error) : null),
+    it.state === 'passed' && LEVELS[it.level] ? LEVELS[it.level].label : '—',
+    it.rtoMs != null ? durWords(it.rtoMs) : '—'], ['Item', 'Result', 'It proved', 'Time to restore'])));
+  const summary = (d) => {
+    if (!d.finished) return h('div', { class: 'running', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), `Running on ${d.testerName}: ${d.items.filter((x) => ['passed', 'failed'].includes(x.state)).length} of ${d.items.length} items done.`);
+    const ok = d.items.filter((x) => x.state === 'passed').length;
+    return h('div', { class: 'banner ' + (d.passed ? 'ok' : 'bad') }, glyph(!!d.passed),
+      d.passed ? `All ${d.items.length} items came back on ${d.testerName}${d.totalMs ? ' in ' + durWords(d.totalMs) : ''}, from storage alone. ` : `${ok} of ${d.items.length} items came back on ${d.testerName}. `,
+      h('span', { class: 'muted' }, 'Finished ', timeEl(d.finished), '.'));
+  };
+  const body = [h('p', { class: 'muted' }, 'Acts out losing this server: each item is restored from storage on another server, in the order below, and checked there in a separate, safe place. Nothing on either server is changed, and each result is a signed proof.')];
+  if (last) body.push(summary(last), items(last));
+  if (!others.length) {
+    body.push(h('p', { class: 'hint' }, 'Connect another server to run the drill on: it has to be a different machine from this one.'));
+  } else if (canOperate()) {
+    const tester = select(others.map((a) => [a.id, a.name]), plan.testerId || others[0].id, { name: 'drill-tester' });
+    const often = select([[0, 'Only when I start it'], [30, 'Every 30 days'], [90, 'Every 90 days']], plan.everyDays || 0, { name: 'drill-every', disabled: !isAdmin() });
+    body.push(h('div', { class: 'grid2 drill-controls' }, field('Run it on', tester, 'Needs Docker there to test databases and apps.'), field('Runs by itself', often, isAdmin() ? null : 'Only an administrator can change this.')),
+      h('div', { class: 'form-actions start' },
+        last && !last.finished ? null : btn('Run a recovery drill now', busy(async () => {
+          await post(`/agents/${id}/recovery-drills`, { testerId: Number(tester.value) });
+          toast('Recovery drill started', 'ok'); reload();
+        }, 'Starting…'), 'primary'),
+        isAdmin() ? btn('Save schedule', busy(async () => {
+          await put(`/agents/${id}/recovery-drill-plan`, { testerId: Number(tester.value), everyDays: Number(often.value) });
+          toast('Saved', 'ok');
+        }, 'Saving…')) : null));
+  }
+  if (drills.length > 1) {
+    body.push(details('Earlier drills', table(['Started', 'Run on', 'Result', 'Took'], drills.slice(1).map((d) => tr([
+      timeEl(d.created), d.testerName || '—', d.finished ? passPill(!!d.passed) : 'Running', d.totalMs ? durWords(d.totalMs) : '—'], ['Started', 'Run on', 'Result', 'Took'])))));
+  }
+  return h('section', { class: 'card no-print', id: 'recovery-drill' }, h('h2', null, 'Rehearse it: recovery drill'), ...body);
+}
+
 async function pageRecoveryPlan(id) {
-  const { plan, text } = await api(`/agents/${id}/recovery-plan`);
+  const [{ plan, text }, drillCard] = await Promise.all([api(`/agents/${id}/recovery-plan`), recoveryDrillCard(id)]);
   const bullets = (list) => h('ul', null, list.map((x) => h('li', null, x)));
   const steps = (list) => h('ol', null, list.map((x) => h('li', null, x)));
   const toDo = (list) => h('ul', { class: 'plan-todo' }, list.map((x) => h('li', null, h('span', { 'aria-hidden': 'true' }, '☐ '), x)));
@@ -3561,6 +3619,8 @@ async function pageRecoveryPlan(id) {
     pageHead(`Recovery plan: ${plan.server}`, `Made ${day(plan.generated)}. Print it or download it, and keep it away from this server. It holds no passwords.`),
     h('div', { class: 'btns no-print' }, btn('Print', () => window.print(), 'primary'), btn('Download', () => download(`backupproof-recovery-plan-${plan.server.replace(/[^\w.-]+/g, '-')}.md`, text))),
     plan.warnings.length ? h('div', { class: 'banner warn' }, h('strong', null, 'Fix these first'), bullets(plan.warnings)) : null,
+    plan.rehearsal ? h('p', { class: 'print-only' }, 'Rehearsal: ' + plan.rehearsal) : null,
+    drillCard,
     card('Before you start', bullets(plan.beforeYouStart)),
     card('Storage you need', h('ul', null, plan.storages.map((s) => h('li', null, h('strong', null, s.name), `: ${s.what}. ${s.note}`)))),
     card('What to restore, in order', h('p', null, plan.orderNote), plan.items.length ? null : empty('Nothing on this server is protected yet.')),
