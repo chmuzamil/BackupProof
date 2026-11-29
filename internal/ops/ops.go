@@ -50,6 +50,12 @@ type Env struct {
 	// Warnings is filled in by Backup: problems that didn't stop it but
 	// should reach a person, such as files it couldn't read.
 	Warnings []string
+	// Protect lists snapshots Maintain never forgets: the backups that
+	// point-in-time recovery still starts from.
+	Protect []string
+	// Logs are change-log copies a restore test replays on a database
+	// backup, oldest first.
+	Logs []source.LogRef
 }
 
 // Record is one stored attestation (also written to proofs/ in the repository).
@@ -194,7 +200,7 @@ func publicMeta(m map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range m {
 		switch k {
-		case "importedFrom", "originalId", "originalTime", "originalLabel", "importedAt", "tables", "countsExact", "serverVersion", "serverVersionNum", "serverMajor", "dumpBytes", "dumpFormat", "dumpTool", "integrity", "oplog", "database":
+		case "importedFrom", "originalId", "originalTime", "originalLabel", "importedAt", "tables", "countsExact", "serverVersion", "serverVersionNum", "serverMajor", "dumpBytes", "dumpFormat", "dumpTool", "integrity", "oplog", "database", "pitr", "physical":
 			out[k] = v
 		}
 	}
@@ -228,7 +234,7 @@ func DrillAttested(ctx context.Context, e *Env, spec source.Spec, ref, expectedR
 		spec.Kind = snap.Source.Kind
 	}
 	e.log("restore drill for %s, snapshot %s from %s", spec.Name, snap.ID.Short(), snap.Time.Format(time.RFC3339))
-	res, err := drill.Run(ctx, e.Repo, snap, spec, drill.Options{WorkDir: workDir, Log: e.Log})
+	res, err := drill.Run(ctx, e.Repo, snap, spec, drill.Options{WorkDir: workDir, Log: e.Log, Logs: e.Logs})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -296,6 +302,10 @@ func Maintain(ctx context.Context, e *Env, sourceName string, policy retention.P
 	for _, id := range verified {
 		isVerified[id] = true
 	}
+	protected := map[string]bool{}
+	for _, id := range e.Protect {
+		protected[id] = true
+	}
 	var items []retention.Item
 	for _, s := range all {
 		if s.Source.Name == sourceName {
@@ -304,7 +314,7 @@ func Maintain(ctx context.Context, e *Env, sourceName string, policy retention.P
 	}
 	var forget []string
 	for _, d := range retention.Apply(items, policy, time.Local) {
-		if !d.Keep {
+		if !d.Keep && !protected[d.ID] {
 			forget = append(forget, d.ID)
 		}
 	}

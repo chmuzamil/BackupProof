@@ -47,6 +47,11 @@ proofs, listed with the kind `recovery-drill`. What a restore test proved
 (restore completed, data checked, app verified) is worked out from its signed
 checks, so proofs made before 1.1.0 get it too.
 
+Copies of a database's change log (from 1.2.0) are backup proofs whose
+predicate has `"changeLog": true`, listed with the kind `logs`; a verifier that
+doesn't know the field reads them as backups. Backups and copies record their
+place in the change log under `sourceMeta.pitr`.
+
 Failed restore tests are proofs too: a signed record that the test failed must
 verify just like a passing one.
 

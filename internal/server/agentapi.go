@@ -151,6 +151,11 @@ func (s *Server) buildLease(job *Job) (*protocol.Lease, error) {
 	if job.Kind == "drill" || job.Kind == copyDrillKind || job.Kind == recoveryDrillKind {
 		spec = spec.Redacted() // a restore test only touches the storage and its own sandbox
 	}
+	if spec.PITR != nil {
+		p := *spec.PITR
+		p.Slot = pitrSlot(src.ID)
+		spec.PITR = &p
+	}
 	lease := &protocol.Lease{
 		JobID: job.ID, Kind: job.Kind, Source: spec, Repository: repo.Backend, RepoID: repo.ID,
 		Password: sec.Password, Creds: sec.Credentials, Retention: src.Retention,
@@ -169,6 +174,16 @@ func (s *Server) buildLease(job *Job) (*protocol.Lease, error) {
 			return nil, err
 		}
 		lease.SnapshotID, lease.ExpectedRoot = id, root
+	}
+	if job.Kind == "backup" {
+		if keep := s.pitrProtect(src); len(keep) > 0 {
+			lease.PITR = &protocol.PITRLease{Protect: keep}
+		}
+	}
+	if job.Kind == logsKind {
+		if err := s.logsLease(job, src, lease); err != nil {
+			return nil, err
+		}
 	}
 	if restoreKind(job.Kind) {
 		if err := s.restoreLease(job, lease); err != nil {
@@ -189,6 +204,9 @@ func (s *Server) buildLease(job *Job) (*protocol.Lease, error) {
 		if err := s.recoveryDrillLease(job, src, lease); err != nil {
 			return nil, err
 		}
+	}
+	if job.Kind == "drill" || job.Kind == recoveryDrillKind {
+		s.pitrDrillLogs(src, lease)
 	}
 	if job.Kind == "check" {
 		if rid := s.checkRepo(job.ID, src); rid != src.RepoID {
@@ -287,6 +305,9 @@ func (s *Server) handleAttest(w http.ResponseWriter, r *http.Request) {
 	if job.Kind == copyDrillKind || job.Kind == recoveryDrillKind {
 		agentKind = "drill" // agents run these as ordinary restore tests
 	}
+	if job.Kind == logsKind {
+		agentKind = "backup" // a change-log copy is signed like a backup
+	}
 	if st.PredicateType != wantType || req.Kind != agentKind {
 		writeErr(w, 400, errors.New("attestation kind does not match job"))
 		return
@@ -339,6 +360,9 @@ func (s *Server) handleAttest(w http.ResponseWriter, r *http.Request) {
 		}
 		recordKind = recoveryDrillKind
 	}
+	if job.Kind == logsKind {
+		recordKind = logsKind
+	}
 	if err := s.store.SetRepoID(repoRow, pred.RepoID); err != nil {
 		s.log.Printf("repository #%d: could not record repository ID: %v", repoRow, err)
 	}
@@ -352,6 +376,9 @@ func (s *Server) handleAttest(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err)
 		return
+	}
+	if job.Kind == "backup" || job.Kind == logsKind {
+		s.recordPITRProof(job, src, req.SnapshotID, st)
 	}
 	if job.Kind == copyDrillKind {
 		s.copyDrillOutcome(src, passed, pred.Checks)
@@ -430,8 +457,16 @@ func (s *Server) handleFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.jobOutcome(job.Kind, sid, req.OK, req.Error)
+	if job.Kind == logsKind {
+		s.logsJobDone(job, req.OK, req.Result)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	if job.Kind == "backup" && req.OK {
 		s.backupFindings(sid, prevBackup, req.Result)
+		if src, err := s.store.Source(sid); err == nil {
+			s.checkPITRGap(src)
+		}
 	}
 	// Every successful backup of an item with a second storage is copied there.
 	if job.Kind == "backup" && req.OK {

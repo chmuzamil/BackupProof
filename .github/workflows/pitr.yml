@@ -1,0 +1,37 @@
+# Point-in-time recovery against real PostgreSQL 17, MySQL 8.4 and MariaDB
+# 11.4 servers: a backup, a copy of the change log, a restore test that
+# replays it, and a restore to a moment between two sets of changes. Builds
+# the databases with Docker, so it runs when that code changes, and weekly,
+# rather than on every push.
+name: pitr
+
+on:
+  push:
+    branches: [main]
+    paths: ["internal/drill/**", "internal/source/**", "internal/ops/**", "internal/server/pitr.go", "internal/e2e/pitr_test.go", ".github/workflows/pitr.yml"]
+  pull_request:
+    paths: ["internal/drill/**", "internal/source/**", "internal/ops/**", "internal/server/pitr.go", "internal/e2e/pitr_test.go", ".github/workflows/pitr.yml"]
+  schedule:
+    - cron: "10 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  databases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: build the test
+        run: go test -c -o e2e.test ./internal/e2e
+      - name: pull the database images
+        run: |
+          for i in postgres:17 mysql:8.4 mariadb:11.4; do docker pull -q "$i"; done
+      # Root, as the agent runs: restored database files belong to the containers' users.
+      - name: point-in-time recovery
+        run: sudo -E BP_PITR_TEST=1 ./e2e.test -test.run TestPointInTimeRecovery -test.v -test.timeout 35m

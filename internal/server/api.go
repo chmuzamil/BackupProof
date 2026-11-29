@@ -285,6 +285,8 @@ type SourceStatus struct {
 	LastCopyTest     *ProofRow `json:"lastCopyTest,omitempty"`
 	// RestoreDownload is only filled in on the item's own page.
 	RestoreDownload *RestoreDownload `json:"restoreDownload,omitempty"`
+	// PITR is the item's point-in-time recovery window, when it's on.
+	PITR *PITRStatus `json:"pitr,omitempty"`
 }
 
 func (s *Server) sourceStatus(src Source, agents map[int64]string, repos map[int64]string) SourceStatus {
@@ -298,6 +300,7 @@ func (s *Server) sourceStatus(src Source, agents map[int64]string, repos map[int
 		}
 	}
 	st.LastBackup = s.store.LastProof(src.ID, "backup", false)
+	st.PITR = s.pitrStatus(&src)
 	st.LastDrill = s.store.LastProof(src.ID, "drill", false)
 	st.LastPassingDrill = s.store.LastProof(src.ID, "drill", true)
 	st.Recovery = s.sourceRecovery(src, time.Now())
@@ -483,8 +486,13 @@ func (s *Server) handleSaveSource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := s.store.Agent(src.AgentID); err != nil {
+	ag, err := s.store.Agent(src.AgentID)
+	if err != nil {
 		writeErr(w, 400, errors.New("agent not found"))
+		return
+	}
+	if src.Spec.PITR != nil && !agentAtLeast(ag.Version, 1, 2) {
+		writeErr(w, 400, fmt.Errorf("point-in-time recovery needs BackupProof 1.2 or newer on %s, which runs %s: upgrade it first", ag.Name, ag.Version))
 		return
 	}
 	if src.VerifierID != nil && *src.VerifierID == 0 {
@@ -542,6 +550,7 @@ func (s *Server) handleSaveSource(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
+	s.pitrChanged(existing, &src)
 	if autoTest != "" {
 		s.audit(s.actor(r), "app-test-on", fmt.Sprintf("item %q: app test from the %s template, turned on as the item was made", src.Name, autoTest))
 	}
@@ -562,6 +571,10 @@ func (s *Server) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
 	src, err := s.store.Source(id)
 	if err != nil {
 		writeErr(w, 404, err)
+		return
+	}
+	if src.Spec.PITR != nil && src.Spec.Kind == "postgres" {
+		writeErr(w, 409, errors.New("turn off point-in-time recovery first and wait a minute: that removes the replication slot that makes the database server keep its change log for this item"))
 		return
 	}
 	if err := s.store.DeleteSource(id); err != nil {
@@ -595,10 +608,19 @@ func (s *Server) handleRunSource(w http.ResponseWriter, r *http.Request) {
 	agent := src.AgentID
 	switch req.Kind {
 	case "backup":
+	case logsKind:
+		if src.Spec.PITR == nil {
+			writeErr(w, 400, errors.New("point-in-time recovery is off for this item"))
+			return
+		}
+		if !s.store.hasPITRPoints(src.ID) {
+			writeErr(w, 400, errors.New("the change log is copied once a backup has recorded where it starts: run a backup first"))
+			return
+		}
 	case "drill", "check", copyDrillKind:
 		agent = src.DrillAgent()
 	default:
-		writeErr(w, 400, errors.New("kind must be backup, drill, check or copy-drill"))
+		writeErr(w, 400, errors.New("kind must be backup, drill, check, copy-drill or logs"))
 		return
 	}
 	var jobID int64

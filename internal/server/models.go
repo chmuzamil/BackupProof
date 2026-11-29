@@ -529,6 +529,8 @@ func (s *Store) ClientJobs(clientID *int64, sourceID int64, limit int) ([]Job, e
 		q += clientItems + " AND kind<>'check'"
 		args = append(args, *clientID)
 	}
+	// Change-log copies run every few minutes: only failed ones are listed.
+	q += " AND (kind<>'logs' OR state='failed')"
 	q += " ORDER BY id DESC LIMIT ?"
 	args = append(args, limit)
 	rows, err := s.db.Query(q, args...)
@@ -654,6 +656,9 @@ func (s *Store) ClientProofs(clientID *int64, sourceID int64, limit int) ([]Proo
 		q += clientItems
 		args = append(args, *clientID)
 	}
+	// Change-log copies are proofs too, every few minutes; they're in the
+	// ledger, and the item's recovery window sums them up.
+	q += " AND kind<>'logs'"
 	q += " ORDER BY id DESC LIMIT ?"
 	rows, err := s.db.Query(q, append(args, limit)...)
 	if err != nil {
@@ -676,7 +681,7 @@ func (s *Store) Proof(id int64) (*ProofRow, error) {
 }
 
 func (s *Store) ProofsBetween(from, to time.Time) ([]ProofRow, error) {
-	rows, err := s.db.Query("SELECT "+proofCols+" FROM proofs WHERE created >= ? AND created <= ? ORDER BY id",
+	rows, err := s.db.Query("SELECT "+proofCols+" FROM proofs WHERE created >= ? AND created <= ? AND kind<>'logs' ORDER BY id",
 		from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return nil, err

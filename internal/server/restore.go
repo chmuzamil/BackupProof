@@ -308,6 +308,9 @@ func (s *Server) handleRestorePoints(w http.ResponseWriter, r *http.Request) {
 	}
 	dump, _ := source.DumpPath(src.Spec)
 	database := dump != ""
+	if src.Spec.Kind == "postgres" && src.Spec.PITR != nil {
+		dump = "" // its backups are a copy of the database server's files, not one dump
+	}
 	// When the name is worked out at backup time, only the agent can find the file.
 	if (src.Spec.Kind == "postgres" || src.Spec.Kind == "mysql") && src.Spec.Database == "" {
 		dump = ""
@@ -530,6 +533,12 @@ func (s *Server) handleRestoreDB(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
+	if req.PointInTime != "" {
+		if err := s.checkPointInTime(src, &req); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+	}
 	if _, err := s.attestedRoot(src.ID, req.SnapshotID); err != nil {
 		writeErr(w, 400, err)
 		return
@@ -561,7 +570,11 @@ func (s *Server) handleRestoreDB(w http.ResponseWriter, r *http.Request) {
 	} else if req.DBHost != "" {
 		into += fmt.Sprintf(" on %s:%d", req.DBHost, req.DBPort)
 	}
-	s.audit(s.actor(r), "restore-db", fmt.Sprintf("item %q, backup %s → %s on %q, job #%d", src.Name, short(req.SnapshotID), into, a.Name, id))
+	what := "backup " + short(req.SnapshotID)
+	if req.PointInTime != "" {
+		what = "as it was at " + req.PointInTime + " (backup " + short(req.SnapshotID) + " and its change log)"
+	}
+	s.audit(s.actor(r), "restore-db", fmt.Sprintf("item %q, %s → %s on %q, job #%d", src.Name, what, into, a.Name, id))
 	s.wake(agentID)
 	writeJSON(w, 200, map[string]any{"jobId": id})
 }
@@ -575,6 +588,18 @@ func (s *Server) restoreLease(job *Job, lease *protocol.Lease) error {
 	var p protocol.Restore
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("restore settings: %w", err)
+	}
+	if p.PointInTime != "" {
+		src, err := s.store.Source(job.SourceID)
+		if err != nil {
+			return err
+		}
+		if err := s.pitrRestoreLease(src, &p, lease); err != nil {
+			return err
+		}
+		lease.Restore = &p
+		applyDBPlace(&lease.Source, &p)
+		return nil
 	}
 	root, err := s.attestedRoot(job.SourceID, p.SnapshotID)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/chmuzamil/backupproof/internal/backend"
 	"github.com/chmuzamil/backupproof/internal/chunker"
 	bpcrypto "github.com/chmuzamil/backupproof/internal/crypto"
+	"github.com/chmuzamil/backupproof/internal/drill"
 	"github.com/chmuzamil/backupproof/internal/engine"
 	"github.com/chmuzamil/backupproof/internal/ops"
 	"github.com/chmuzamil/backupproof/internal/proof"
@@ -355,7 +356,13 @@ func (a *Agent) runRestoreDB(ctx context.Context, r *repo.Repo, lease *protocol.
 	for i, e := range entries {
 		backedUp[i] = e.Path
 	}
-	spec, dump, err := source.ForRestore(ctx, lease.Source, backedUp)
+	physical, _ := s.SourceMeta["physical"].(bool)
+	recover := p.PointInTime != "" || (lease.Source.Kind == "postgres" && physical)
+	in := lease.Source
+	if recover && in.Database == "" {
+		in.Database, _ = s.SourceMeta["database"].(string)
+	}
+	spec, dump, err := source.ForRestore(ctx, in, backedUp)
 	if err != nil {
 		return nil, err
 	}
@@ -374,13 +381,20 @@ func (a *Agent) runRestoreDB(ctx context.Context, r *repo.Repo, lease *protocol.
 	}
 	defer os.RemoveAll(work)
 	start := time.Now()
-	jl.Logf("restoring the database dump from backup %s", lease.SnapshotID[:8])
-	if _, err := engine.Restore(ctx, r, s, work, engine.RestoreOptions{Include: []string{dump}, Log: jl.Logf}); err != nil {
-		return nil, err
-	}
-	file := filepath.Join(work, filepath.FromSlash(dump))
-	if _, err := os.Stat(file); err != nil {
-		return nil, fmt.Errorf("the backup has no %s", dump)
+	var file string
+	if recover {
+		if file, err = a.recoverDatabase(ctx, r, s, in, lease, work, jl); err != nil {
+			return nil, err
+		}
+	} else {
+		jl.Logf("restoring the database dump from backup %s", lease.SnapshotID[:8])
+		if _, err := engine.Restore(ctx, r, s, work, engine.RestoreOptions{Include: []string{dump}, Log: jl.Logf}); err != nil {
+			return nil, err
+		}
+		file = filepath.Join(work, filepath.FromSlash(dump))
+		if _, err := os.Stat(file); err != nil {
+			return nil, fmt.Errorf("the backup has no %s", dump)
+		}
 	}
 	// Replacing is only done once the current data is saved, so a wrong
 	// backup or a half-finished load can be undone.
@@ -403,6 +417,36 @@ func (a *Agent) runRestoreDB(ctx context.Context, r *repo.Repo, lease *protocol.
 		res["savedCopy"] = saved
 	}
 	return res, nil
+}
+
+// recoverDatabase puts a database with point-in-time recovery back in a
+// throwaway container, as it was at the moment asked for (or as the backup
+// has it), and returns a dump of it to restore the usual way.
+func (a *Agent) recoverDatabase(ctx context.Context, r *repo.Repo, s *snapshot.Snapshot, spec source.Spec, lease *protocol.Lease, work string, jl *jobLog) (string, error) {
+	id, err := bpcrypto.ParseID(lease.SnapshotID)
+	if err != nil {
+		return "", err
+	}
+	o := drill.RecoverOptions{WorkDir: work, Log: jl.Logf}
+	if lease.PITR != nil {
+		o.Logs, o.Target = lease.PITR.Logs, lease.PITR.Target
+	}
+	if lease.Restore.PointInTime != "" && o.Target.IsZero() {
+		return "", errors.New("the restore job doesn't say which moment to put the database back to")
+	}
+	if o.Target.IsZero() {
+		jl.Logf("starting backup %s in a test container to take a dump of it", lease.SnapshotID[:8])
+	} else {
+		jl.Logf("putting the database back as it was at %s: backup %s and %d change-log copies, in a test container", o.Target.Format(time.RFC3339), lease.SnapshotID[:8], len(o.Logs))
+	}
+	ext := map[string]string{"postgres": ".dump", "mysql": ".sql"}[spec.Kind]
+	out := filepath.Join(work, "recovered"+ext)
+	detail, err := drill.RecoverDump(ctx, r, snapshot.WithID{ID: id, Snapshot: s}, spec, o, out)
+	if err != nil {
+		return "", err
+	}
+	jl.Logf("%s", detail)
+	return out, nil
 }
 
 // runCopy copies the backup the server named into the item's second storage.

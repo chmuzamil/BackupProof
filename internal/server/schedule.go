@@ -124,6 +124,7 @@ func (s *Server) tick(now time.Time) {
 	s.scheduleChecks(now, sources)
 	s.scheduleCopyTests(now, sources)
 	s.scheduleRecoveryDrills(now)
+	s.schedulePITR(now, sources)
 	s.scheduleDashboardBackup(now)
 	s.scheduleCheckpoint(now)
 	s.maybeSendWeeklyReport(now)
@@ -212,7 +213,7 @@ func since(last, created, now time.Time) string {
 }
 
 func plainKind(k string) string {
-	return map[string]string{"backup": "backup", "drill": "restore test", "check": "storage check", "copy": "copy to the second storage", copyDrillKind: "restore test of the second copy", recoveryDrillKind: "recovery drill"}[k]
+	return map[string]string{"backup": "backup", "drill": "restore test", "check": "storage check", "copy": "copy to the second storage", copyDrillKind: "restore test of the second copy", recoveryDrillKind: "recovery drill", logsKind: "copy of the change log"}[k]
 }
 
 // failKind is the alert a failed job of this kind raises. Each kind has its
@@ -228,6 +229,8 @@ func failKind(jobKind string) string {
 		return "drill-failed"
 	case copyDrillKind:
 		return "copy-drill-failed"
+	case logsKind:
+		return "pitr-failed"
 	}
 	return "job-failed"
 }

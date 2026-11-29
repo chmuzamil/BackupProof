@@ -43,6 +43,9 @@ type Spec struct {
 	Container string `json:"container,omitempty"`
 	// Globals also dumps PostgreSQL roles and tablespaces (pg_dumpall -g).
 	Globals bool `json:"globals,omitempty"`
+	// PITR keeps the database's change log between backups, so it can be
+	// put back as it was at any moment (PostgreSQL 15+, MySQL, MariaDB).
+	PITR *PITR `json:"pitr,omitempty"`
 
 	// sqlite: Paths[0] is the database file.
 
@@ -161,6 +164,11 @@ func (s Spec) Validate() error {
 	default:
 		return fmt.Errorf("unknown source kind %q", s.Kind)
 	}
+	if s.PITR != nil {
+		if err := s.PITR.validate(s.Kind); err != nil {
+			return err
+		}
+	}
 	if s.Drill.AppTest != nil {
 		return s.Drill.AppTest.Validate(s.Kind)
 	}
@@ -266,31 +274,42 @@ func toolCmd(ctx context.Context, s Spec, env map[string]string, tool string, ar
 // streamCommand pipes cmd's stdout into a snapshot stream and fails if the
 // command exits non-zero, so a truncated dump can never become a snapshot.
 func streamCommand(ctx context.Context, b *engine.Builder, name string, cmd *exec.Cmd) (int64, error) {
+	n, _, err := streamCommandLog(ctx, b, name, cmd, nil)
+	return n, err
+}
+
+// streamCommandLog is streamCommand that also returns what the command said
+// on stderr, and copies the stream to tap as it goes (when not nil).
+func streamCommandLog(ctx context.Context, b *engine.Builder, name string, cmd *exec.Cmd, tap io.Writer) (int64, string, error) {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedBuffer{buf: &stderr, max: 16 << 10}
 	if err := cmd.Start(); err != nil {
-		return 0, fmt.Errorf("start %s: %w", cmd.Path, err)
+		return 0, "", fmt.Errorf("start %s: %w", cmd.Path, err)
 	}
-	e, serr := b.AddStream(ctx, name, stdout)
+	var in io.Reader = stdout
+	if tap != nil {
+		in = io.TeeReader(stdout, tap)
+	}
+	e, serr := b.AddStream(ctx, name, in)
 	if serr != nil {
 		// Drain the pipe so the child can exit; its own failure is reported by Wait.
 		_, _ = io.Copy(io.Discard, stdout)
 	}
 	werr := cmd.Wait()
 	if werr != nil {
-		return 0, fmt.Errorf("%s failed: %v: %s", cmd.Args[0], werr, failureText(werr, stderr.String()))
+		return 0, stderr.String(), fmt.Errorf("%s failed: %v: %s", cmd.Args[0], werr, failureText(werr, stderr.String()))
 	}
 	if serr != nil {
-		return 0, serr
+		return 0, stderr.String(), serr
 	}
 	if e.Size == 0 {
-		return 0, fmt.Errorf("%s produced an empty dump", cmd.Args[0])
+		return 0, stderr.String(), fmt.Errorf("%s produced an empty dump", cmd.Args[0])
 	}
-	return e.Size, nil
+	return e.Size, stderr.String(), nil
 }
 
 // failureText is what to say about a failed program: its own last words, or

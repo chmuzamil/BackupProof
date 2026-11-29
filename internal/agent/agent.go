@@ -34,6 +34,7 @@ import (
 	"github.com/chmuzamil/backupproof/internal/proof"
 	"github.com/chmuzamil/backupproof/internal/protocol"
 	"github.com/chmuzamil/backupproof/internal/repo"
+	"github.com/chmuzamil/backupproof/internal/source"
 	"github.com/chmuzamil/backupproof/internal/transfer"
 )
 
@@ -510,7 +511,27 @@ func (a *Agent) run(ctx context.Context, lease *protocol.Lease, jl *jobLog) (any
 		Storage: proof.StorageInfo{Location: be.Location(), ObjectLockMode: lease.Repository.ObjectLockMode, ObjectLockDays: lease.Repository.ObjectLockDays},
 	}
 	env.DenyPaths = a.deny
+	if lease.PITR != nil {
+		env.Protect, env.Logs = lease.PITR.Protect, lease.PITR.Logs
+	}
 	switch lease.Kind {
+	case "logs":
+		p := lease.PITR
+		if p == nil {
+			p = &protocol.PITRLease{}
+		}
+		if p.Stop {
+			if err := source.DropSlot(ctx, lease.Source); err != nil {
+				return nil, fmt.Errorf("removing the replication slot: %w", err)
+			}
+			jl.Logf("replication slot removed: the database server no longer keeps change log for this item")
+			return map[string]any{"stopped": true}, nil
+		}
+		res, _, err := ops.CaptureLogs(ctx, env, lease.Source, p.Start, p.Forget)
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
 	case "backup":
 		if lease.Source.Kind == "import" {
 			return ops.Import(ctx, env, lease.Source)

@@ -187,6 +187,7 @@ S3 with Object Lock: `--repo 's3://bucket/vault?endpoint=https://s3.eu-central-0
 |---|---|
 | **Backs up** | File trees, PostgreSQL, MySQL/MariaDB, MongoDB, SQLite, **Docker apps and volumes** (a Compose project or a single container: its volumes, the folders mounted into it, container settings, the Compose project folder and the images built on the server, optionally stopping the containers while copying; every database in the app's containers is also saved as a dump, with its users), a Linux server's **settings** (firewall rules, packages, services, cron jobs, `/etc`), or any command's output. Files keep setuid bits, owner names and, on Linux, ACLs and extended attributes. Database logins are read from Docker containers and WordPress `wp-config.php` on the server itself. |
 | **Restores** | From the dashboard: pick a signed backup, browse its files, **download a selection as a zip**, or restore on a server: back where it came from (owners and permissions kept), into a new folder, or **onto a replacement server**. Databases restore into a new database or replace the original, which is saved first so it can be undone. Docker volumes are put back exactly, mounted folders where they came from, and **Also set the app up** puts a Docker app's project folder and images back on a new server. `backupproof agent set-server` moves a server to the dashboard's new address. |
+| **Rewinds** | **Point-in-time recovery** for PostgreSQL 15+ and MySQL/MariaDB: the database's change log is saved every 5, 15 or 60 minutes between backups, so a database can be put back as it was at any moment in the last 7, 14 or 30 days. Restore tests replay the saved change log, and a gap in it raises an alert. |
 | **Stores** | An encrypted, deduplicating, content-addressed repository on a local disk, any S3-compatible service (with optional **S3 Object Lock**), or SFTP with a pinned host key. A **second copy** of every backup can go to another storage (3-2-1), with its own signed proof. Weekly **health checks** re-read a sample of the stored data and chart each storage's size. |
 | **Proves** | Scheduled **restore tests** restore a backup into an empty folder or a `--network none` database container, in an image matching the original: the container's own image, one with its extensions (PostGIS, TimescaleDB, pgvector), or the same MongoDB version. Checks per data type:<br>• All data: the restored bytes must reproduce the snapshot's Merkle root.<br>• PostgreSQL: `amcheck` with `heapallindexed`.<br>• MySQL/MariaDB: `CHECK TABLE`.<br>• MongoDB: `validate(full)`.<br>• SQLite: `integrity_check`.<br>• Databases: row counts reconciled against counts captured at backup time.<br>• PostgreSQL dumps found inside file backups are loaded into a test database.<br>• Your own SQL assertions and commands. |
 | **Attests** | Each backup and restore test, pass *or fail*, becomes an [in-toto](https://in-toto.io) statement in a DSSE envelope, signed with the agent's Ed25519 key. It is optionally timestamped by an RFC 3161 TSA and appended to a hash-chained ledger with signed checkpoints, published as a **transparency log** that **witnesses** on other machines cosign. Anyone can [check a proof in the browser](https://backupproof.dev/verify/), without uploading it. |
@@ -222,6 +223,17 @@ export BP_PASSWORD='password-from-the-recovery-kit'
 backupproof snapshots --repo 's3://bucket/folder?endpoint=https://s3.eu-central-003.backblazeb2.com'
 backupproof restore --repo 's3://bucket/folder?endpoint=…' --target /root/restored SNAPSHOT-ID
 ```
+
+## Point-in-time recovery
+
+For a PostgreSQL or MySQL/MariaDB item, **Edit (advanced) → Restore to any moment** saves the database's change log between backups: every 5, 15 or 60 minutes, kept for 7, 14 or 30 days. The item's page then says which moments it can be put back to, and **Restore…** offers **A moment in time** next to the backups, to the second.
+
+- **MySQL and MariaDB:** backups stay dumps, which now record their position in the binary log, and the binary log files are copied as they fill. Binary logging must be on (MariaDB has it off by default), and the login needs the `RELOAD`, `REPLICATION CLIENT` and `REPLICATION SLAVE` privileges.
+- **PostgreSQL 15 and newer:** backups become a copy of the whole database server's files (`pg_basebackup`), and the write-ahead log is copied through a replication slot named `backupproof_<item>`, which keeps it on the database server until it's saved. The login needs the `REPLICATION` attribute, and `pg_hba.conf` must allow it to replicate (the official Docker image does, for local connections). Turning the setting off removes the slot; remove an item only after that, or the database server keeps its log for it.
+
+Each copy of the change log is its own signed proof, listed with the kind `logs`, and the dashboard checks that every copy carries on from the last. A gap (the database removed its log before it was copied, or was reset or failed over) raises an alert, and the next backup starts again from there. Restore tests replay all the change log saved since the backup they test, and then run the usual checks. A restore to a moment puts the backup and its change log together in a throwaway container on the server doing the restore, which needs Docker, and restores a dump of the result the usual way: into a new database or over the original.
+
+Agents need 1.2 or newer. Copies run outside the server's time window too, and their jobs aren't listed unless they fail.
 
 ## Restore tests of second copies
 
@@ -431,7 +443,8 @@ What BackupProof doesn't do yet, or does with a limit worth knowing:
 - **Every restore test downloads the whole newest backup.** From storage that charges for downloads (Amazon S3, Google Cloud Storage) that costs money each time; each item's page shows the estimate. Run tests on a server next to the storage, test less often, or use storage with free downloads.
 - **App tests** check up to 11 addresses of the restored app over HTTP. They can't sign in or click through it.
 - **Recovering a lost dashboard** needs its own backup turned on (**Settings → Dashboard backup**). Without it, backups still restore from the command line, but accounts, items, schedules and the proof history are gone.
-- **Databases** are backed up as logical dumps. Point-in-time recovery and physical backups aren't supported yet.
+- **Databases** are backed up as logical dumps, except PostgreSQL with point-in-time recovery on, which is backed up as a copy of the whole database server's files (one database server per item, without extra tablespaces). Restoring those, and restoring any database to a moment, needs Docker on the server doing the restore.
+- **Point-in-time recovery** reaches back as far as the oldest backup still kept inside its 7, 14 or 30 days, and to the newest copy of the change log, so up to 5, 15 or 60 minutes ago. MySQL and MariaDB events carry whole seconds, so everything in the second asked for is restored.
 
 ## Documentation
 
@@ -449,8 +462,6 @@ What BackupProof doesn't do yet, or does with a limit worth knowing:
 
 Planned, not yet available. The order can change.
 
-- **1.1: proofs that say what they prove.** Each proof is labelled by what was checked: storage checked, data readable, restore completed or app verified. A regular, recorded drill restores an item onto a fresh server, as if the original were lost.
-- **1.2: point-in-time recovery for PostgreSQL and MySQL/MariaDB.** Continuous WAL and binlog capture, an alert when the log chain breaks, "recoverable to" shown for each database, and restore tests that replay the logs to a chosen time.
 - **1.3: for agencies.** Shared backup settings (schedule, retention, copies) for many items or a whole client, with exceptions shown. Client accounts can request a restore, which an admin approves; it goes only to that client's own servers.
 - **1.4: hosting panels.** Accounts on cPanel/WHM and HestiaCP found and protected one by one (files, databases, mail, DNS, cron jobs and panel settings), each panel account mapped to a client, and restored into the panel or onto a plain server. VPS panels (Virtualizor, SolusVM, VirtFusion) connect the agent when a VPS is created and map its owner to a client. CyberPanel, DirectAdmin, CloudPanel, aaPanel and Plesk follow as people ask.
 - **Later, as people ask:** server groups and labels, bulk enrolment, staged agent upgrades, per-client storage and quotas, versioned API docs, single sign-on (OIDC/LDAP), MSSQL and Redis, Kubernetes volumes, Windows VSS snapshots.

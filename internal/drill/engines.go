@@ -84,6 +84,10 @@ func postgresDrillMajor(s snapshot.WithID, dump string) int {
 }
 
 func postgresChecks(ctx context.Context, r *runner, dir string, s snapshot.WithID, spec source.Spec) {
+	if physicalPostgres(s) {
+		physicalPostgresChecks(ctx, r, dir, s, spec)
+		return
+	}
 	dump, err := findStream(dir, "postgres")
 	if !r.check("locate-dump", func() (string, error) { return filepath.Base(dump), err }) {
 		return
@@ -113,9 +117,6 @@ func postgresChecks(ctx context.Context, r *runner, dir string, s snapshot.WithI
 		return
 	}
 	defer sb.Remove()
-	psql := func(q string) (string, error) {
-		return sb.Exec(ctx, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "drill", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-c", q)
-	}
 	rel, _ := filepath.Rel(dir, dump)
 	if !r.check("pg_restore", func() (string, error) {
 		if _, err := sb.Exec(ctx, "createdb", "-h", "127.0.0.1", "-U", "postgres", "drill"); err != nil {
@@ -126,6 +127,17 @@ func postgresChecks(ctx context.Context, r *runner, dir string, s snapshot.WithI
 		return "restored into " + image + " with --exit-on-error", explainExtension(image, sb.Explain(ctx, err))
 	}) {
 		return
+	}
+	expected, exact := metaCounts(s)
+	pgDataChecks(ctx, r, sb, "drill", expected, exact, spec)
+}
+
+// pgDataChecks checks a restored PostgreSQL database: its indexes against
+// its tables, exact row counts against those recorded at backup time, and
+// the item's own assertions.
+func pgDataChecks(ctx context.Context, r *runner, sb *Sandbox, db string, expected map[string]int64, exact bool, spec source.Spec) {
+	psql := func(q string) (string, error) {
+		return sb.Exec(ctx, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", db, "-X", "-At", "-v", "ON_ERROR_STOP=1", "-c", q)
 	}
 	r.check("amcheck-btree-heapallindexed", func() (string, error) {
 		// Only real indexes (relkind i): a partitioned table's index is a stub
@@ -152,7 +164,7 @@ FROM information_schema.tables WHERE table_type='BASE TABLE' AND table_schema NO
 		}
 		return fmt.Sprintf("%d tables counted", len(restored)), nil
 	})
-	if expected, exact := metaCounts(s); len(expected) > 0 {
+	if len(expected) > 0 {
 		r.check("row-count-reconciliation", func() (string, error) {
 			return Reconcile(expected, exact, restored, spec.Drill.RowCountTolerance)
 		})
@@ -191,52 +203,29 @@ func MySQLImage(serverVersion string) string {
 }
 
 func mysqlChecks(ctx context.Context, r *runner, dir string, s snapshot.WithID, spec source.Spec) {
-	dump, err := findStream(dir, "mysql")
-	if !r.check("locate-dump", func() (string, error) { return filepath.Base(dump), err }) {
+	ls, ok := r.restoreLogs(ctx, spec.Name, "mysql")
+	if !ok {
 		return
 	}
-	images := MySQLImages(spec, metaOf(s))
-	tools := func(image string) (client, check string) {
-		if strings.Contains(image, "mariadb") {
-			return "mariadb", "mariadb-check"
-		}
-		return "mysql", "mysqlcheck"
-	}
-	if !DockerAvailable(ctx) {
-		r.check("sandbox", func() (string, error) { return "", fmt.Errorf("docker is required for MySQL drills") })
+	sb, client, ok := r.mysqlSandbox(ctx, dir, s, spec, ls)
+	if !ok {
 		return
 	}
-	var sb *Sandbox
-	var image string
-	if !r.check("sandbox-start", func() (string, error) {
-		sb, image, err = startFirst(ctx, images, SandboxOptions{
-			MountDir: dir, DataDir: "/var/lib/mysql", DataBytes: fileSize(dump), Memory: spec.Drill.Memory,
-			Env: map[string]string{"MYSQL_ALLOW_EMPTY_PASSWORD": "yes", "MARIADB_ALLOW_EMPTY_ROOT_PASSWORD": "1"},
-		}, func(sb *Sandbox) error {
-			client, _ := tools(sb.Image)
-			return sb.WaitReady(ctx, 3*time.Minute, client, "-h127.0.0.1", "-uroot", "-e", "SELECT 1")
-		})
-		if err != nil {
-			return "", err
-		}
-		r.res.Sandbox = sb.Describe()
-		return sb.Describe(), nil
-	}) {
-		return
-	}
-	client, check := tools(image)
 	defer sb.Remove()
+	check := "mysqlcheck"
+	if client == "mariadb" {
+		check = "mariadb-check"
+	}
 	q := func(sqlText string) (string, error) {
 		return sb.Exec(ctx, client, "-h127.0.0.1", "-uroot", "-N", "-B", "-e", sqlText)
 	}
-	rel, _ := filepath.Rel(dir, dump)
-	if !r.check("import-dump", func() (string, error) {
-		_, err := sb.Exec(ctx, "sh", "-c", client+" -h127.0.0.1 -uroot < /restore/"+filepath.ToSlash(rel))
-		return "imported into " + image, sb.Explain(ctx, err)
-	}) {
+	db := spec.Database
+	if d, _ := metaOf(s)["database"].(string); d != "" {
+		db = d
+	}
+	if !r.replayBinlogs(ctx, sb, client, s, ls, db, r.target) {
 		return
 	}
-	db := spec.Database
 	r.check("check-table", func() (string, error) {
 		out, err := sb.Exec(ctx, check, "-h127.0.0.1", "-uroot", "--check", "--databases", db)
 		if err != nil {
@@ -274,7 +263,7 @@ func mysqlChecks(ctx context.Context, r *runner, dir string, s snapshot.WithID, 
 		}
 		return fmt.Sprintf("%d tables counted", len(restored)), nil
 	})
-	if expected, exact := metaCounts(s); len(expected) > 0 {
+	if expected, exact := expectedCounts(s, ls); len(expected) > 0 {
 		r.check("row-count-reconciliation", func() (string, error) {
 			return Reconcile(expected, exact, restored, spec.Drill.RowCountTolerance)
 		})

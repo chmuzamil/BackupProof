@@ -98,6 +98,25 @@ type Lease struct {
 	Restore *Restore `json:"restore,omitempty"`
 	// Copy is the second storage for "copy" jobs (SnapshotID is the backup to copy).
 	Copy *CopyTarget `json:"copy,omitempty"`
+	// PITR is what point-in-time recovery adds to a job.
+	PITR *PITRLease `json:"pitr,omitempty"`
+}
+
+// PITRLease is what point-in-time recovery adds to a job.
+type PITRLease struct {
+	// For "logs" jobs: where the last change-log copy ended (MySQL), old
+	// copies to remove, or Stop to remove the item's replication slot instead.
+	Start  *source.LogStart `json:"start,omitempty"`
+	Forget []string         `json:"forget,omitempty"`
+	Stop   bool             `json:"stop,omitempty"`
+	// For backups: backups that point-in-time recovery still starts from,
+	// which retention must keep.
+	Protect []string `json:"protect,omitempty"`
+	// For restore tests and database restores: the change-log copies to
+	// replay on the backup, oldest first, and the moment to stop at (zero:
+	// the end of them).
+	Logs   []source.LogRef `json:"logs,omitempty"`
+	Target time.Time       `json:"target,omitempty"`
 }
 
 type CopyTarget struct {
@@ -124,6 +143,9 @@ type Restore struct {
 	// Rebuild also puts back a Docker app's project folder and loads its
 	// saved images, for setting the app up on a new server.
 	Rebuild bool `json:"rebuild,omitempty"`
+	// PointInTime puts a database with point-in-time recovery back as it was
+	// at this moment (RFC 3339); the dashboard picks the backup (SnapshotID).
+	PointInTime string `json:"pointInTime,omitempty"`
 }
 
 type LogRequest struct {

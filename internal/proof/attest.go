@@ -51,6 +51,9 @@ type BackupPredicate struct {
 	Storage    StorageInfo    `json:"storage"`
 	SourceMeta map[string]any `json:"sourceMeta,omitempty"`
 	Engine     string         `json:"engine"`
+	// ChangeLog marks a copy of a database's change log for point-in-time
+	// recovery, rather than a backup of its own.
+	ChangeLog bool `json:"changeLog,omitempty"`
 }
 
 type CopyPredicate struct {

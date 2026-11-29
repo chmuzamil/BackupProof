@@ -28,6 +28,10 @@ type Options struct {
 	Log     engine.Logger
 	// Keep leaves the restored files in place for inspection.
 	Keep bool
+	// Logs are change-log copies to replay on a database backup, oldest
+	// first, and Target the moment to stop at (zero: the end of them).
+	Logs   []source.LogRef
+	Target time.Time
 }
 
 type Result struct {
@@ -50,6 +54,19 @@ type Result struct {
 type runner struct {
 	res *Result
 	log engine.Logger
+	// For point-in-time recovery: the storage, the change log to replay and
+	// where to put it, and what to remove when done.
+	rp      *repo.Repo
+	logs    []source.LogRef
+	target  time.Time
+	work    string
+	cleanup []func()
+}
+
+func (r *runner) done() {
+	for _, f := range r.cleanup {
+		f()
+	}
 }
 
 func (r *runner) check(name string, fn func() (string, error)) bool {
@@ -78,7 +95,8 @@ func Run(ctx context.Context, rp *repo.Repo, s snapshot.WithID, spec source.Spec
 	}
 	began := time.Now()
 	res := &Result{StartedAt: began.UTC(), Sandbox: "host-filesystem"}
-	r := &runner{res: res, log: opts.Log}
+	r := &runner{res: res, log: opts.Log, rp: rp, logs: opts.Logs, target: opts.Target, work: opts.WorkDir}
+	defer r.done()
 
 	dir, err := os.MkdirTemp(opts.WorkDir, "bp-drill-*")
 	if err != nil {

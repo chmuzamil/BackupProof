@@ -116,6 +116,8 @@ func alertKey(kind string, sourceID, agentID *int64) string {
 var alertWords = map[string]string{
 	"backup-failed": "backup failed", "drill-failed": "restore test failed", "job-failed": "job failed",
 	"recovery-drill-failed": "recovery drill failed",
+	"pitr-failed":           "change log copy failed",
+	"pitr-gap":              "change log has a gap",
 	"check-failed":          "storage check failed", "copy-failed": "copy to second storage failed",
 	"backup-overdue": "backup overdue", "proof-stale": "restore test overdue", "agent-offline": "server offline",
 	"rpo-missed": "data-loss limit passed", "rto-missed": "restore-time limit passed",

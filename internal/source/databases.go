@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -88,6 +89,13 @@ func backupPostgres(ctx context.Context, s Spec, b *engine.Builder, log engine.L
 				meta["pgDumpMajor"] = v
 			}
 		}
+	}
+	if s.PITR != nil {
+		chain, err := pgPITRReady(ctx, s, meta)
+		if err == nil {
+			return backupPostgresPhysical(ctx, s, b, log, meta, chain)
+		}
+		b.Warn("Point-in-time recovery is on, but %v. This backup is an ordinary dump, which can only be restored as it is.", err)
 	}
 	log("dumping PostgreSQL database %s", s.Database)
 	n, err := streamCommand(ctx, b, "postgres/"+s.Database+".dump", toolCmd(ctx, s, pgEnv(s), "pg_dump", PostgresDumpArgs(s)...))
@@ -177,12 +185,35 @@ func backupMySQL(ctx context.Context, s Spec, b *engine.Builder, log engine.Logg
 	if tool == "mariadb-dump" {
 		args = removeArg(args, "--set-gtid-purged=OFF")
 	}
-	n, err := streamCommand(ctx, b, "mysql/"+s.Database+".sql", toolCmd(ctx, s, myEnv(s), tool, args...))
+	var head *headCapture
+	if s.PITR != nil {
+		if mysqlBinlogOn(ctx, s) {
+			args = append(args, coordinatesArg(ctx, s, tool))
+			head = &headCapture{max: 64 << 10}
+		} else {
+			b.Warn("Point-in-time recovery is on, but this database keeps no binary log, so this backup can only be restored as it is. Turn binary logging on (log_bin in the server settings; MariaDB has it off by default) and restart the database.")
+		}
+	}
+	var tap io.Writer
+	if head != nil {
+		tap = head
+	}
+	n, _, err := streamCommandLog(ctx, b, "mysql/"+s.Database+".sql", toolCmd(ctx, s, myEnv(s), tool, args...), tap)
 	if err != nil {
+		if head != nil {
+			err = fmt.Errorf("%w (with point-in-time recovery on, the login also needs the RELOAD and REPLICATION CLIENT privileges)", err)
+		}
 		return nil, err
 	}
 	meta["dumpBytes"] = n
 	meta["dumpTool"] = tool
+	if head != nil {
+		if lm, err := mysqlPITRBase(ctx, s, head.buf); err != nil {
+			b.Warn("Point-in-time recovery is on, but %v, so this backup can only be restored as it is.", err)
+		} else {
+			meta["pitr"] = lm
+		}
+	}
 	if s.Globals {
 		log("saving MySQL users and grants")
 		if err := addMySQLUsers(ctx, s, b, "mysql/users.sql"); err != nil {

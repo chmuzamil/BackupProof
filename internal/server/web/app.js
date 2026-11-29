@@ -276,7 +276,7 @@ const STATUS = {
   failing: { cls: 'bad', label: 'Problem', help: 'The last backup or restore test failed.' },
 };
 
-const JOB_WORDS = { backup: 'Backup', drill: 'Restore test', check: 'Storage health check', maintain: 'Cleanup', copy: 'Copy to second storage', 'copy-drill': 'Restore test of second copy', 'recovery-drill': 'Recovery drill', restore: 'Restore', 'restore-db': 'Database restore' };
+const JOB_WORDS = { backup: 'Backup', drill: 'Restore test', check: 'Storage health check', maintain: 'Cleanup', copy: 'Copy to second storage', 'copy-drill': 'Restore test of second copy', 'recovery-drill': 'Recovery drill', restore: 'Restore', 'restore-db': 'Database restore', logs: 'Change log copy' };
 function jobWord(kind, isImport) { return kind === 'backup' && isImport ? 'Conversion' : JOB_WORDS[kind] || kind; }
 const STATE_WORDS = { queued: 'Waiting', running: 'Running', succeeded: 'Done ✓', failed: 'Failed' };
 
@@ -384,7 +384,9 @@ const CHECK_WORDS = [
   [/^(pg_restore|import-dump|mongorestore)$/, 'Database loaded successfully'],
   [/^sandbox-start$/, 'Started a safe test environment'],
   [/^sandbox$/, 'A safe test environment is available'],
-  [/^(locate-dump|locate-database)$/, 'Found the database backup'],
+  [/^(locate-dump|locate-database|locate-backup)$/, 'Found the database backup'],
+  [/^change-log-from-storage$/, 'Downloaded and decrypted the change log saved since'],
+  [/^point-in-time-recovery$/, 'Replayed the change log on the backup'],
   [/^custom-verify-command$/, 'Your custom check'],
   [/^app-sandbox-start$/, 'Started the app in a safe, separate place'],
   [/^app-running$/, 'The app stayed running'],
@@ -416,6 +418,8 @@ const ALERT_WORDS = {
   'rpo-missed': 'Data-loss limit passed', 'rto-missed': 'Restore-time limit passed',
   'copy-drill-failed': 'Restore test of second copy failed',
   'recovery-drill-failed': 'Recovery drill failed',
+  'pitr-failed': 'Change log copy failed',
+  'pitr-gap': 'Change log has a gap',
   'app-test-failed': 'App test failed',
   'backup-failed': 'Backup failed', 'backup-warnings': 'Backup incomplete',
   'maintenance-failed': 'Old backups not cleaned up', 'backup-anomaly': 'Backup looks unusual',
@@ -1503,9 +1507,24 @@ async function pageRestore(id) {
       { value: 'replace', title: 'Replace the original', desc: sqlite ? 'Overwrites ' + origWords + '.' : 'Overwrites the tables in ' + origWords + '.' },
     ], { value: 'new', small: true, label: 'How to restore', onPick: (v) => { mode.v = v; newBox.hidden = v !== 'new'; replaceBox.hidden = v !== 'replace'; } });
     const err = errBox();
+    const ws = (st.pitr && st.pitr.windows) || [];
+    const localInput = (t) => { const d = toDate(t); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19); };
+    const moment = input({ name: 'restore-moment', type: 'datetime-local', step: 1, autocomplete: 'off' });
+    if (ws.length) { moment.min = localInput(ws[0].from); moment.max = localInput(ws[ws.length - 1].to); moment.value = moment.max; }
+    const momentBox = h('div', { hidden: true }, field('Put it back as it was at', moment,
+      ws.length ? 'Your time zone. Any moment ' + ws.map((w) => 'from ' + absTime(w.from) + ' to ' + absTime(w.to)).join(', or ') + '.' : ''));
+    const which = { v: 'backup' };
+    const whichPick = ws.length ? choices([
+      { value: 'backup', title: 'A backup', desc: 'As it was when one of its backups was taken.' },
+      { value: 'moment', title: 'A moment in time', desc: 'Any moment the saved change log reaches, to the second.' },
+    ], { value: 'backup', small: true, label: 'Restore from', onPick: (v) => { which.v = v; momentBox.hidden = v !== 'moment'; pointList.hidden = v === 'moment'; } }) : null;
     const go = btn('Restore the database', busy(async () => {
       err.textContent = '';
       const body = { snapshotId: R.snap, agentId: Number(dbAgent.value) };
+      if (which.v === 'moment') {
+        if (!moment.value) return fieldError(moment, 'Choose the moment to put the database back to.');
+        body.pointInTime = new Date(moment.value).toISOString().replace(/\.\d+Z$/, 'Z');
+      }
       if (!sameServer() && !sqlite && dbWhere.value.trim()) {
         if (inContainer) body.dbContainer = dbWhere.value.trim(); else body.dbHost = dbWhere.value.trim();
       }
@@ -1522,7 +1541,7 @@ async function pageRestore(id) {
     const dumpLink = () => `/api/sources/${id}/download?` + qs({ snapshot: R.snap, path: rp.dumpPath });
     const dl = rp.dumpPath ? h('a', { class: 'btn', href: dumpLink(), onclick: (e) => { e.currentTarget.href = dumpLink(); } }, 'Download the backup file') : null;
     return h('div', null, head,
-      card('1. Choose a backup', pointList),
+      card(whichPick ? '1. Choose a backup or a moment' : '1. Choose a backup', whichPick, pointList, momentBox),
       card('2. Restore', serverBox, modes, newBox, replaceBox, err, h('div', { class: 'form-actions start' }, go, dl), out));
   }
 
@@ -1611,6 +1630,17 @@ async function pageRestore(id) {
 
 // downloadFacts says what each restore test downloads from storage, and what
 // that comes to a month where the provider charges for downloads.
+// pitrFacts says which moments an item with point-in-time recovery can be put back to.
+function pitrFacts(p) {
+  if (!p) return null;
+  const ws = p.windows || [], last = ws[ws.length - 1];
+  const when = (t) => h('time', { datetime: toDate(t).toISOString() }, absTime(t));
+  return [h('dt', null, 'Restores to any moment'), h('dd', null,
+    last ? ['from ', when(ws[0].from), ' to ', when(last.to)] : 'not yet',
+    ws.length > 1 ? h('div', { class: 'muted small' }, plural(ws.length - 1, 'gap') + ' in between: ' + ws.slice(0, -1).map((w) => absTime(w.to) + ' to ' + absTime(ws[ws.indexOf(w) + 1].from)).join('; ')) : null,
+    h('div', { class: p.problem ? 'fact-bad small' : 'muted small' }, p.problem || `The change log is saved every ${p.everyMinutes} minutes and kept ${p.keepDays} days.`))];
+}
+
 function downloadFacts(d) {
   if (!d || d.charges === 'none') return null;
   const month = d.testsPerMonth ? ` · about ${bytes(d.perMonthBytes)} a month at ${plural(d.testsPerMonth, 'test')}` : '';
@@ -1714,6 +1744,7 @@ async function pageSource(id) {
       h('dd', null, drill ? [h('span', { class: drill.passed ? 'fact-ok' : 'fact-bad' }, drill.passed ? 'passed ' : 'failed '), timeEl(drill.created)] : 'not yet'),
       levelWords(drill) ? [h('dt', null, 'It proved'), h('dd', null, levelWords(drill), h('div', { class: 'muted small' }, LEVELS[drill.level].help))] : null,
       h('dt', null, 'Time to restore'), h('dd', null, rto != null ? durWords(rto) : '—'),
+      pitrFacts(st.pitr),
       downloadFacts(st.restoreDownload),
       h('dt', null, isImp ? 'Converts' : 'Backs up'), h('dd', null, cronWords(src.backupCron), src.nextBackup && src.backupCron !== 'manual' ? [' (next ', timeEl(src.nextBackup), ')'] : ''),
       h('dt', null, 'Tests a restore'), h('dd', null, cronWords(src.drillCron), src.nextDrill ? [' (next ', timeEl(src.nextDrill), ')'] : ''),
@@ -3873,6 +3904,8 @@ async function pageSourceForm(id) {
     container: input({ name: 'container', code: true, value: sp.container || '' }),
     wpConfig: input({ name: 'wp-config', code: true, value: sp.wpConfig || '', placeholder: '/var/www/site/wp-config.php…' }),
     globals: checkbox('Also back up users and roles', sp.globals, 'Needed to recreate the app’s database login on a new server. Needs an administrator login to the database.'),
+    pitrEvery: select([['', 'Off'], ['5', 'Every 5 minutes'], ['15', 'Every 15 minutes'], ['60', 'Every hour']], sp.pitr ? String(sp.pitr.everyMinutes) : '', { name: 'pitr-every' }),
+    pitrKeep: select([['7', '7 days'], ['14', '14 days'], ['30', '30 days']], sp.pitr ? String(sp.pitr.keepDays) : '7', { name: 'pitr-keep' }),
     command: input({ name: 'command', code: true, value: sp.command || '', placeholder: 'redis-cli --rdb -…' }),
     preHook: input({ name: 'pre-hook', code: true, value: sp.preHook || '' }),
     postHook: input({ name: 'post-hook', code: true, value: sp.postHook || '' }),
@@ -3932,6 +3965,11 @@ async function pageSourceForm(id) {
       k === 'postgres' || k === 'mysql' ? [dbRow, h('div', { class: 'row' }, field('Password', f.password, id ? 'Leave empty to keep the saved password.' : null), field('Docker container (optional)', f.container, 'Run the backup tools inside this container (no password needed).'))] : null,
       k === 'mysql' ? field('WordPress settings file', f.wpConfig, 'Optional: read the login from this wp-config.php automatically.') : null,
       k === 'postgres' || k === 'mysql' ? f.globals.el : null,
+      k === 'postgres' || k === 'mysql' ? [h('h3', null, 'Restore to any moment'),
+        h('div', { class: 'row' }, field('Save the change log', f.pitrEvery), field('Reach back', f.pitrKeep)),
+        h('p', { class: 'hint' }, k === 'postgres'
+          ? 'Backups become a copy of the whole database server’s files, and its write-ahead log is saved in between, so the database can be put back as it was at any moment. Needs PostgreSQL 15 or newer, a login with the REPLICATION attribute that pg_hba.conf allows to replicate, and BackupProof 1.2 on the server. Restores of this item need Docker on the server doing them.'
+          : 'The binary log is saved in between backups, so the database can be put back as it was at any moment. Needs binary logging on (MariaDB has it off by default), a login with the RELOAD, REPLICATION CLIENT and REPLICATION SLAVE privileges, and BackupProof 1.2 on the server. Restores to a moment need Docker on the server doing them.')] : null,
       k === 'mongodb' ? [field('Connection address (URI)', f.uri, sp.uri === '(redacted)' ? 'Saved. Leave empty to keep it, or fill in the fields below instead.' : 'Either an address like this, or fill in the fields below.'), dbRow, h('div', { class: 'row' }, field('Password', f.password, id ? 'Leave empty to keep the saved password.' : null), field('Docker container (optional)', f.container))] : null,
       k === 'sqlite' ? field('Database file', f.sqlitePath, 'Full path of the SQLite database file.') : null,
       k === 'command' ? field('Command', f.command, 'Whatever it prints is saved as the backup.') : null,
@@ -3960,6 +3998,8 @@ async function pageSourceForm(id) {
       if (isDb(k)) Object.assign(spec, { host: f.host.value.trim(), port: num(f.port.value), user: f.user.value.trim(), database: f.database.value.trim(), container: f.container.value.trim() });
       if (k === 'mysql' && f.wpConfig.value.trim()) spec.wpConfig = f.wpConfig.value.trim();
       if (k === 'postgres' || k === 'mysql') spec.globals = f.globals.cb.checked;
+      delete spec.pitr;
+      if ((k === 'postgres' || k === 'mysql') && f.pitrEvery.value) spec.pitr = { everyMinutes: Number(f.pitrEvery.value), keepDays: Number(f.pitrKeep.value) };
       if (k === 'command') spec.command = f.command.value.trim();
       const secret = {};
       if (isDb(k) && f.password.value) secret.password = f.password.value;
