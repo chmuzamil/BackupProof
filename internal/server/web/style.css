@@ -858,3 +858,5 @@ input[type=time] {
 .request-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .request .note { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--border-strong); background: var(--surface-2); border-radius: 0 6px 6px 0; }
 .request .btns { margin-top: 10px; }
+.path-list.plain { margin: 0; }
+.path-list.plain li { padding: 2px 0; border-bottom: 0; }

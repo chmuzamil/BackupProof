@@ -2035,15 +2035,29 @@ async function pageSource(id) {
       bp.sourceMeta ? [h('dt', null, 'Details'), h('dd', null, h('pre', null, JSON.stringify(bp.sourceMeta, null, 2)))] : null)))
     : empty(isImp ? 'Not converted yet. Click “Convert again” to start.' : 'No backup yet. Click “Back up now” to make the first one.'));
 
+  const whatCard = whatProtectedCard(src, id);
+
   const logBox = h('div');
   const JH = ['What', 'Result', 'Started by', 'When', 'Took', ''];
   const trig = (t) => (t || '').startsWith('manual:') ? 'you (' + t.slice(7) + ')' : t === 'first-backup' ? 'automatically after the first backup' : t === 'schedule' ? 'the schedule' : (t || '').startsWith('request:') ? 'a restore request from ' + t.slice(8) + ', approved' : (t || '').startsWith('offline:') ? 'the schedule, run by the server itself while the dashboard was down' : t || '—';
-  const jobsCard = h('section', { class: 'card' }, cardHead('Activity'),
-    (jobs || []).length ? table(JH, jobs.map((j) => tr([
+  const jobRow = (j) => tr([
       jobWord(j.kind, isImp), h('div', null, statePill(j.state), j.error ? h('div', { class: 'sub break' }, j.error) : null), trig(j.trigger), timeEl(j.created),
       j.started && j.finished ? durWords(toDate(j.finished) - toDate(j.started)) : j.started ? 'running…' : '—',
       btn('Show details', () => { S.detailJob = { source: id, id: j.id }; showJobLog(logBox, id, j.id, isImp); logBox.scrollIntoView({ behavior: motionOK() ? 'smooth' : 'auto', block: 'nearest' }); }, 'sm', { 'aria-label': `Show details: ${jobWord(j.kind, isImp)}, ${absTime(j.created)}` }),
-    ], JH))) : empty('Nothing has run yet.'),
+    ], JH);
+  // Activity shows the latest few; View more adds ten at a time, up to the 50 loaded.
+  const allJobs = jobs || [];
+  const jobsBox = h('div');
+  const showJobs = (n) => {
+    S.jobsShown = { source: id, n };
+    const more = allJobs.length - n;
+    fill(jobsBox, table(JH, allJobs.slice(0, n).map(jobRow)),
+      more > 0 ? h('div', { class: 'form-actions start' }, btn(`View more (${Math.min(more, 10)} of ${more})`, () => showJobs(n + 10), 'sm'))
+        : allJobs.length >= 50 ? h('p', { class: 'muted small' }, 'These are the latest 50. Older runs are kept in Proof history.') : null);
+  };
+  if (allJobs.length) showJobs(S.jobsShown && S.jobsShown.source === id ? S.jobsShown.n : 5);
+  const jobsCard = h('section', { class: 'card' }, cardHead('Activity'),
+    allJobs.length ? jobsBox : empty('Nothing has run yet.'),
     logBox);
   if (S.detailJob) showJobLog(logBox, id, S.detailJob.id, isImp);
   else if (st.running) showJobLog(logBox, id, st.running.id, isImp);
@@ -2069,7 +2083,46 @@ async function pageSource(id) {
       toast(copySel.value ? 'Second copy turned on. The newest backup is being copied now.' : 'Second copy turned off', 'ok');
       reload();
     }), 'sm')) : null);
-  return h('div', null, head, hero, appTestOn ? null : appTestOffer(id, reload), recoveryCard(id, st, rec), h('div', { class: 'grid2' }, drillCard, backupCard), copyCard, jobsCard, proofsCard);
+  return h('div', null, head, hero, whatCard, appTestOn ? null : appTestOffer(id, reload), recoveryCard(id, st, rec), h('div', { class: 'grid2' }, drillCard, backupCard), copyCard, jobsCard, proofsCard);
+}
+
+// whatProtectedCard says exactly what an item backs up: its folders, its
+// database, its Docker app, from the item's own settings.
+function whatProtectedCard(src, id) {
+  const sp = src.spec || {}, d = sp.docker || {};
+  const codes = (xs) => h('ul', { class: 'path-list plain' }, xs.map((x) => h('li', null, h('code', { class: 'break' }, x))));
+  const row = (label, v) => v == null || v === '' || (Array.isArray(v) && !v.length) ? null : [h('dt', null, label), h('dd', null, v)];
+  const db = DB_NAMES[sp.kind];
+  let rows;
+  if (sp.kind === 'files') {
+    rows = [row((sp.paths || []).length === 1 ? 'Location' : 'Locations', codes(sp.paths || [])),
+      row('Skipped', (sp.excludes || []).length ? codes(sp.excludes) : null)];
+  } else if (sp.kind === 'docker') {
+    rows = [row(d.project ? 'Compose app' : 'Container', d.project ? h('code', null, d.project) : (d.containers || []).length ? codes(d.containers) : null),
+      row('Volumes', (d.volumes || []).length ? codes(d.volumes) : null),
+      d.project || (d.containers || []).length ? row('Also saved', joinWords(['its volumes', d.mounts ? 'the folders mounted into it' : null, 'its containers’ settings', d.project ? 'its Compose files' : null, d.skipImages ? null : 'its images built on this server', d.skipDatabases ? null : 'a dump of any database in it'].filter(Boolean)) + '.') : null,
+      row('During a backup', d.stop ? 'Its containers are stopped, then started again.' : 'Its containers keep running.')];
+  } else if (sp.kind === 'sqlite') {
+    rows = [row('SQLite database file', codes(sp.paths || []))];
+  } else if (db) {
+    rows = [row(db + ' database', sp.database ? h('code', null, sp.database) : sp.kind === 'mongodb' ? 'All databases' : 'Found automatically'),
+      row('In container', sp.container ? h('code', null, sp.container) : null),
+      row('Server', !sp.container && sp.host ? h('code', null, sp.host + (sp.port ? ':' + sp.port : '')) : null),
+      row('Login', sp.wpConfig ? ['Read from ', h('code', { class: 'break' }, sp.wpConfig)] : sp.container ? 'Read from the container' : sp.user ? h('code', null, sp.user) : null),
+      row('Also saved', sp.globals ? 'Its users and roles.' : null),
+      row('Change log', sp.pitr ? 'Saved between backups, so it can go back to any moment.' : null)];
+  } else if (sp.kind === 'system') {
+    rows = [row('Saved', '/etc, cron jobs, programs in /usr/local, the packages installed by hand, the firewall rules and the enabled services, with a script to set up a replacement server.')];
+  } else if (sp.kind === 'command') {
+    rows = [row('Output of', h('code', { class: 'break' }, sp.command || ''))];
+  } else if (sp.kind === 'import') {
+    return null;
+  } else rows = [];
+  rows = rows.filter(Boolean);
+  if (!rows.length) return null;
+  return h('section', { class: 'card' }, cardHead('What’s protected'),
+    h('dl', { class: 'kv' }, rows),
+    canOperate() ? h('p', { class: 'small' }, h('a', { href: `#/sources/${id}/restore` }, 'See the files in its backups')) : null);
 }
 
 async function showJobLog(box, sourceId, jobId, isImport) {
@@ -2875,9 +2928,10 @@ function storageStep({ repos, value, adding, agent, onPick, onAdded, label = 'Ba
 
 async function pageProtect() {
   if (!canOperate()) return h('div', { class: 'banner warn' }, 'Your account can only view. Ask an administrator to set up backups.');
-  const [agentsAll, repos0] = await Promise.all([api('/agents'), api('/repositories')]);
+  const [agentsAll, repos0, sources0] = await Promise.all([api('/agents'), api('/repositories'), api('/sources').catch(() => [])]);
   const agents = agentOrder((agentsAll || []).filter((a) => !a.revoked));
   let repos = repos0 || [];
+  const takenNames = new Set((sources0 || []).map((s) => s.name));
   if (!agents.length) {
     return h('div', null, pageHead('Protect something'),
       card(null, empty('No server is connected yet. Connect the server that has the data first.', h('a', { class: 'btn primary', href: '#/agents' }, 'Connect a server'))));
@@ -2885,7 +2939,7 @@ async function pageProtect() {
   const W = {
     step: agents.length > 1 ? 0 : 1, agentId: (agents.find((a) => a.builtin) || agents[0]).id,
     what: null, folders: [], newFolder: '', excludes: '',
-    site: null, sitePath: '', siteDb: true,
+    sites: [], sitePath: '', siteDb: true, dockerApps: [],
     dbVal: null, db: { host: '', port: '', user: '', password: '', database: '', file: '' },
     name: '', nameTouched: false,
     repoId: repos.length === 1 ? repos[0].id : null, addingRepo: repos.length === 0,
@@ -2899,7 +2953,17 @@ async function pageProtect() {
   const err = errBox();
 
   const siteItems = () => (inv().items || []).filter((i) => i.kind === 'website' || i.kind === 'wordpress');
-  const siteItem = () => siteItems().find((i) => i.path === W.site) || null;
+  // pickedSites: the websites chosen, found ones and typed folders, each with what discovery knows of it.
+  const pickedSites = () => {
+    const paths = [...W.sites];
+    const typed = W.sitePath.trim();
+    if (typed && !paths.includes(typed)) paths.push(typed);
+    return paths.map((path) => ({ path, item: siteItems().find((i) => i.path === path) || null }));
+  };
+  const siteName = (s) => (s.item && s.item.kind === 'wordpress' ? 'WordPress: ' : 'Website: ') + baseName(s.path);
+  const appName = (key) => 'Docker: ' + key.replace(/^c:/, '');
+  // howMany: how many items the website or Docker choice makes (not counting databases).
+  const howMany = () => W.what === 'website' ? pickedSites().length : W.what === 'docker' ? (W.dockerApps.length || ((W.dockerVols && W.dockerVols.size) ? 1 : 0)) : 1;
   const dbOpt = () => {
     if (!W.dbVal) return null;
     const [src, v] = W.dbVal.split(':');
@@ -2914,12 +2978,11 @@ async function pageProtect() {
       return l.length > 2 ? `${l[0]}, ${l[1]} and ${l.length - 2} more` : joinWords(l);
     }
     if (W.what === 'website') {
-      const it = siteItem();
-      if (it) return (it.kind === 'wordpress' ? 'WordPress: ' : 'Website: ') + baseName(it.path);
-      return W.sitePath ? 'Website: ' + baseName(W.sitePath) : '';
+      const s = pickedSites();
+      return s.length === 1 ? siteName(s[0]) : '';
     }
     if (W.what === 'docker') {
-      if (W.dockerApp) return 'Docker: ' + W.dockerApp.replace(/^c:/, '');
+      if (W.dockerApps.length) return W.dockerApps.length === 1 ? appName(W.dockerApps[0]) : '';
       const v = [...(W.dockerVols || [])];
       return v.length ? 'Docker volumes: ' + (v.length > 2 ? `${v[0]}, ${v[1]} and ${v.length - 2} more` : joinWords(v)) : '';
     }
@@ -2940,28 +3003,40 @@ async function pageProtect() {
   // buildSources turns the answers into source definitions (website + its
   // WordPress database become two items).
   const buildSources = () => {
-    const name = (W.name || '').trim();
-    if (!name) throw new Error('Give it a name.');
+    const many = howMany() > 1;
+    const name = many ? '' : (W.name || '').trim();
+    if (!many && !name) throw new Error('Give it a name.');
+    if (!many && takenNames.has(name)) throw new Error(`You already have an item called “${name}”. Give this one another name.`);
+    // free: a name no item has yet, for the names made up here.
+    const used = new Set(takenNames);
+    const free = (n) => { let out = n; for (let i = 2; used.has(out); i++) out = `${n} (${i})`; used.add(out); return out; };
     if (W.what === 'folders') {
       if (!W.folders.length) throw new Error('Choose at least one folder.');
       return [{ name, spec: { kind: 'files', paths: [...W.folders], excludes: list(W.excludes) } }];
     }
     if (W.what === 'website') {
-      const it = siteItem();
-      const path = it ? it.path : W.sitePath.trim();
-      if (!path) throw new Error('Choose the website, or type its folder.');
-      const out = [{ name, spec: { kind: 'files', paths: [path] } }];
-      if (it && it.wpConfig && W.siteDb) out.push({ name: `${name} (database)`, spec: { kind: 'mysql', wpConfig: it.wpConfig } });
-      return out;
+      const sites = pickedSites();
+      if (!sites.length) throw new Error('Choose at least one website, or type its folder.');
+      // Each website is its own item, and a WordPress site's database another.
+      return sites.flatMap((s) => {
+        const n = many ? free(siteName(s)) : free(name);
+        const out = [{ name: n, spec: { kind: 'files', paths: [s.path] } }];
+        if (s.item && s.item.wpConfig && W.siteDb) out.push({ name: free(`${n} (database)`), spec: { kind: 'mysql', wpConfig: s.item.wpConfig } });
+        return out;
+      });
     }
     if (W.what === 'docker') {
       const vols = [...(W.dockerVols || [])];
-      if (!W.dockerApp && !vols.length) throw new Error('Choose a Docker app or at least one volume.');
-      const docker = { stop: W.dockerStop !== false, mounts: W.dockerMounts !== false };
-      if (W.dockerApp && W.dockerApp.startsWith('c:')) docker.containers = [W.dockerApp.slice(2)];
-      else if (W.dockerApp) docker.project = W.dockerApp;
-      else docker.volumes = vols;
-      return [{ name, spec: { kind: 'docker', docker } }];
+      if (!W.dockerApps.length && !vols.length) throw new Error('Choose at least one Docker app or volume.');
+      const opts = () => ({ stop: W.dockerStop !== false, mounts: W.dockerMounts !== false });
+      if (!W.dockerApps.length) return [{ name: free(name), spec: { kind: 'docker', docker: { ...opts(), volumes: vols } } }];
+      // Each app or container is its own item.
+      return W.dockerApps.map((key) => {
+        const docker = opts();
+        if (key.startsWith('c:')) docker.containers = [key.slice(2)];
+        else docker.project = key;
+        return { name: many ? free(appName(key)) : free(name), spec: { kind: 'docker', docker } };
+      });
     }
     if (W.what === 'system') {
       if (!(agent().os || '').startsWith('linux')) throw new Error('Server settings can only be saved on Linux servers.');
@@ -2996,7 +3071,7 @@ async function pageProtect() {
     choices(agents.map((a) => ({
       value: a.id, title: agentTitle(a), badge: a.builtin ? 'built in' : null, icon: 'computer',
       desc: [a.online ? 'Online' : 'Offline', osName(a.os), a.builtin ? 'the server running this dashboard' : a.hostname].filter(Boolean).join(' · '),
-    })), { value: W.agentId, label: 'Server', onPick: (v) => { W.agentId = v; W.folders = []; W.site = null; W.dbVal = null; autoName(); } }),
+    })), { value: W.agentId, label: 'Server', onPick: (v) => { W.agentId = v; W.folders = []; W.sites = []; W.sitePath = ''; W.dockerApps = []; W.dockerVols = null; W.dbVal = null; autoName(); } }),
     h('p', { class: 'small' }, h('a', { href: '#/agents', onclick: () => { S.openConnect = true; } }, '+ Connect another server')));
 
   const foldersForm = () => {
@@ -3029,16 +3104,31 @@ async function pageProtect() {
 
   const websiteForm = () => {
     const items = siteItems();
-    const manual = bind(input({ name: 'site-path', code: true, placeholder: '/var/www/mysite…' }), W, 'sitePath', () => { W.site = null; autoName(); });
-    const it = siteItem();
-    const dbCb = checkbox('Also back up its database (found automatically)', W.siteDb, 'The login is read from the WordPress settings file, so you don’t need to type a password.');
+    const typed = W.sites.filter((p) => !items.some((i) => i.path === p));
+    const manual = bind(input({ name: 'site-path', code: true, placeholder: '/var/www/mysite…' }), W, 'sitePath', () => { W.nameTouched = false; autoName(); });
+    const add = () => {
+      const p = W.sitePath.trim();
+      if (p && !W.sites.includes(p)) W.sites.push(p);
+      W.sitePath = ''; W.nameTouched = false; autoName(); render();
+      const n = root.querySelector('input[name="site-path"]'); if (n) n.focus();
+    };
+    manual.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    const wp = pickedSites().filter((s) => s.item && s.item.wpConfig).length;
+    const dbCb = checkbox(wp > 1 ? 'Also back up their databases (found automatically)' : 'Also back up its database (found automatically)', W.siteDb,
+      'The login is read from the WordPress settings file, so you don’t need to type a password. Each database is its own item.');
     dbCb.cb.addEventListener('change', () => { W.siteDb = dbCb.cb.checked; });
     return h('div', null,
-      items.length ? choices(items.map((i) => ({ value: i.path, title: i.label, desc: i.path, icon: 'globe', badge: i.kind === 'wordpress' ? 'WordPress' : null })),
-        { value: W.site, label: 'Websites found', onPick: (v) => { W.site = v; W.sitePath = ''; W.nameTouched = false; autoName(); render(); } })
-        : h('p', { class: 'hint' }, 'No websites were found on this server. Type the website’s folder below, or choose “Folders & files”.'),
-      it && it.wpConfig ? dbCb.el : null,
-      field(items.length ? 'Or type the website’s folder' : 'Website folder', manual, 'The folder that contains the website files.'));
+      items.length ? [h('p', { class: 'label', id: 'sites-label' }, 'Websites found on ' + agentTitle(agent())),
+        h('p', { class: 'hint' }, 'Choose one or more. Each website becomes its own item.'),
+        choices(items.map((i) => ({ value: i.path, title: i.label, desc: i.path, icon: 'globe', badge: i.kind === 'wordpress' ? 'WordPress' : null })),
+          { multi: true, value: W.sites, label: 'Websites found', onPick: (v) => { W.sites = [...v, ...typed]; W.nameTouched = false; autoName(); render(); } })]
+        : h('p', { class: 'hint' }, 'No websites were found on this server. Type each website’s folder below, or choose “Folders & files”.'),
+      typed.length ? h('ul', { class: 'path-list', 'aria-label': 'Website folders you added' }, typed.map((p) => h('li', null, icon('globe'), h('code', { class: 'break' }, p),
+        btn('Remove', () => { W.sites = W.sites.filter((x) => x !== p); W.nameTouched = false; autoName(); render(); }, 'sm', { 'aria-label': 'Remove ' + p })))) : null,
+      wp ? dbCb.el : null,
+      h('div', { class: 'inline-field' },
+        field(items.length ? 'Or add a website’s folder' : 'Website folder', manual, 'The folder that contains the website files. Press Enter to add another.'),
+        btn('Add website', add, 'sm')));
   };
 
   // dockerForm: pick a Compose app or a container (its volumes and mounted
@@ -3051,9 +3141,10 @@ async function pageProtect() {
     if (W.dockerStop === undefined) W.dockerStop = true;
     if (W.dockerMounts === undefined) W.dockerMounts = true;
     const appKey = (a) => (a.standalone ? 'c:' : '') + a.name;
-    const picked = apps.find((a) => appKey(a) === W.dockerApp);
+    const picked = apps.filter((a) => W.dockerApps.includes(appKey(a)));
+    const mounts = [...new Set(picked.flatMap((a) => a.mounts || []))];
     const mountsCb = checkbox('Include folders mounted into the containers', W.dockerMounts,
-      picked && (picked.mounts || []).length ? 'On this server: ' + joinWords(picked.mounts.slice(0, 3)) + (picked.mounts.length > 3 ? ` and ${picked.mounts.length - 3} more` : '') + '.' : 'Folders on this server that the containers use, such as ./data in a Compose file.');
+      mounts.length ? 'On this server: ' + joinWords(mounts.slice(0, 3)) + (mounts.length > 3 ? ` and ${mounts.length - 3} more` : '') + '.' : 'Folders on this server that the containers use, such as ./data in a Compose file.');
     mountsCb.cb.addEventListener('change', () => { W.dockerMounts = mountsCb.cb.checked; });
     const stop = checkbox('Stop the containers during each backup', W.dockerStop,
       'Recommended for apps with a database: files are copied while nothing writes to them. The containers are started again straight after, usually within a minute.');
@@ -3065,21 +3156,21 @@ async function pageProtect() {
         (a.mounts || []).length ? plural(a.mounts.length, 'mounted folder') : null,
         a.running ? null : 'stopped'].filter(Boolean).join(' · '),
       badge: a.database ? 'has a database' : null, badgeCls: 'warn',
-    })), { value: W.dockerApp || '', small: true, label: 'Docker apps and containers', onPick: (v) => {
-      W.dockerApp = v; W.dockerVols.clear();
-      const a = apps.find((x) => appKey(x) === v);
-      if (a && a.database) W.dockerStop = true;
+    })), { multi: true, value: W.dockerApps, small: true, label: 'Docker apps and containers', onPick: (v, o) => {
+      W.dockerApps = v; W.dockerVols.clear();
+      const a = apps.find((x) => appKey(x) === o.value);
+      if (a && a.database && v.includes(o.value)) W.dockerStop = true;
       W.nameTouched = false; autoName(); render();
     } }) : h('p', { class: 'muted' }, 'No Docker apps or containers on this server.');
     const volList = vols.length ? h('div', { class: 'check-list' }, vols.map((v) => {
       const c = checkbox(v.name, W.dockerVols.has(v.name), v.usedBy.length ? 'Used by ' + joinWords(v.usedBy) : 'Not used by a container');
-      c.cb.addEventListener('change', () => { if (c.cb.checked) { W.dockerVols.add(v.name); W.dockerApp = ''; } else W.dockerVols.delete(v.name); W.nameTouched = false; autoName(); render(); });
+      c.cb.addEventListener('change', () => { if (c.cb.checked) { W.dockerVols.add(v.name); W.dockerApps = []; } else W.dockerVols.delete(v.name); W.nameTouched = false; autoName(); render(); });
       return c.el;
     })) : h('p', { class: 'muted' }, 'No named volumes on this server. Folders mounted into containers come with their app above, or can be protected with Folders & files.');
     return h('div', null,
-      h('h3', null, 'A Docker app or container'), h('p', { class: 'muted small' }, 'Backs up its volumes, the folders mounted into it, its containers’ settings and its Compose files.'), appChoices,
-      details('Or choose single volumes', volList),
-      W.dockerApp ? mountsCb.el : null,
+      h('h3', null, 'Docker apps and containers'), h('p', { class: 'muted small' }, 'Choose one or more. Each becomes its own item, with its volumes, the folders mounted into it, its containers’ settings and its Compose files.'), appChoices,
+      details('Or choose single volumes (together, one item)', volList),
+      W.dockerApps.length ? mountsCb.el : null,
       stop.el);
   };
 
@@ -3135,7 +3226,8 @@ async function pageProtect() {
     W.what ? h('div', { class: 'subform' },
       W.what === 'folders' ? foldersForm() : W.what === 'website' ? websiteForm() : W.what === 'docker' ? dockerForm()
         : W.what === 'system' ? h('p', { class: 'muted small' }, 'Saves /etc, cron jobs and programs in /usr/local, the list of packages installed by hand, the firewall rules and the enabled services. A restore includes system/rebuild.sh, which applies them to a fresh server after you read it. Your apps’ data is protected by their own items.') : databaseForm(),
-      field('Name', nameInput, 'How it appears in your list. You can change it.')) : null);
+      howMany() > 1 ? h('p', { class: 'hint' }, `These become ${(() => { try { return buildSources().length; } catch { return howMany(); } })()} items, each named after what it protects. You can rename them later.`)
+        : field('Name', nameInput, 'How it appears in your list. You can change it.')) : null);
 
   const stepWhere = () => h('div', null,
     h('h2', { tabindex: '-1' }, 'Where should backups be stored?'),
@@ -3177,13 +3269,13 @@ async function pageProtect() {
     let srcs;
     try { srcs = buildSources(); } catch (e) { return h('div', { class: 'banner bad', role: 'alert' }, e.message, ' Go back a step to fix it.'); }
     const { a, repo, dr, kp, cron } = plan();
-    const whatWords = W.what === 'folders' ? joinWords(W.folders.map(folderLabel)) : srcs.length > 1 ? `${srcs[0].name} and its database` : srcs[0].name;
+    const whatWords = W.what === 'folders' ? joinWords(W.folders.map(folderLabel)) : srcs.length === 2 && howMany() === 1 ? `${srcs[0].name} and its database` : srcs.length > 1 ? `these ${srcs.length} items` : srcs[0].name;
     const sentence = `Back up ${whatWords} on ${agentTitle(a)} ${cronWords(cron)} to “${repo.name}” (${repoKind(repo.backend).label}), test a restore ${dr.words}, and keep ${retentionWords(kp.retention)}.`;
     return h('div', null,
       h('h2', { tabindex: '-1' }, 'Review & protect'),
       h('p', { class: 'summary' }, sentence),
       W.useVerifier && W.verifierId ? h('p', { class: 'muted' }, `Restore tests run on ${agentTitle(agents.find((x) => String(x.id) === String(W.verifierId)) || {})}.`) : null,
-      srcs.length > 1 ? h('p', { class: 'muted' }, `This creates ${srcs.length} protected items: ${srcs.map((s) => s.name).join(' and ')}.`) : null,
+      srcs.length > 1 ? h('div', null, h('p', { class: 'muted' }, `Each is its own protected item:`), h('ul', null, srcs.map((s) => h('li', null, s.name)))) : null,
       h('p', { class: 'muted small' }, 'The first backup starts right away, followed by a restore test.'));
   };
 
