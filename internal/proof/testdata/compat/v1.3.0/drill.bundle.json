@@ -1,0 +1,39 @@
+{
+  "format": "backupproof-bundle/v1",
+  "envelope": {
+    "payloadType": "application/vnd.in-toto+json",
+    "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiYmFja3VwcHJvb2Y6NWEwMGU1MWZiZDJiMTRiNzY4ZTEzNjUzM2M0ODk5MmIvc25hcHNob3QvYTc1ZTI1OGE4MDdlY2RhM2ZlZTE0MGYzZjk4ODdiOWM5MGMzZGE1YTQ3YzYzY2EyYzI0ZDEyMjFkOTQxN2FhMSIsImRpZ2VzdCI6eyJibGFrZTMiOiIzODQ5OWE3OGYyYjNmODBkY2Q0ZmNjZWZjN2JiZGE5NThhOWNlN2Y0OTMwYjQ4OWQ2ZmU3M2I5NTg1NDk0NzRjIn19XSwicHJlZGljYXRlVHlwZSI6Imh0dHBzOi8vYmFja3VwcHJvb2YuZGV2L2F0dGVzdGF0aW9uL3Jlc3RvcmUtZHJpbGwvdjEiLCJwcmVkaWNhdGUiOnsicmVwb0lkIjoiNWEwMGU1MWZiZDJiMTRiNzY4ZTEzNjUzM2M0ODk5MmIiLCJzbmFwc2hvdElkIjoiYTc1ZTI1OGE4MDdlY2RhM2ZlZTE0MGYzZjk4ODdiOWM5MGMzZGE1YTQ3YzYzY2EyYzI0ZDEyMjFkOTQxN2FhMSIsInNvdXJjZSI6ImZpbGVzIiwia2luZCI6ImZpbGVzIiwic25hcHNob3RUaW1lIjoiMjAyNi0xMS0zMFQxMjowOToxMy40NDI0NTM4NjlaIiwiZXhwZWN0ZWRSb290IjoiMzg0OTlhNzhmMmIzZjgwZGNkNGZjY2VmYzdiYmRhOTU4YTljZTdmNDkzMGI0ODlkNmZlNzNiOTU4NTQ5NDc0YyIsInJlc3RvcmVkUm9vdCI6IjM4NDk5YTc4ZjJiM2Y4MGRjZDRmY2NlZmM3YmJkYTk1OGE5Y2U3ZjQ5MzBiNDg5ZDZmZTczYjk1ODU0OTQ3NGMiLCJ2ZXJpZmllciI6ImNvbXBhdC1maXh0dXJlcyIsInNhbmRib3giOiJob3N0LWZpbGVzeXN0ZW0iLCJzdGFydGVkQXQiOiIyMDI2LTExLTMwVDEyOjA5OjEzLjcwMjQwMjAxWiIsImZpbmlzaGVkQXQiOiIyMDI2LTExLTMwVDEyOjA5OjEzLjcwMzY3NTczM1oiLCJydG9NcyI6MSwicmVzdG9yZWRCeXRlcyI6NDgsImNoZWNrcyI6W3sibmFtZSI6ImRpc2stc3BhY2UiLCJwYXNzZWQiOnRydWUsImRldGFpbCI6Ijg1LjYgR0IgZnJlZSwgYWJvdXQgMS4wIEdCIG5lZWRlZCJ9LHsibmFtZSI6InJlc3RvcmUtZnJvbS1zdG9yYWdlIiwicGFzc2VkIjp0cnVlLCJkZXRhaWwiOiIyIGZpbGVzLCA0OCBieXRlcywgZXZlcnkgY2h1bmsgYXV0aGVudGljYXRlZCBhbmQgZXZlcnkgZmlsZSBoYXNoIHZlcmlmaWVkIn0seyJuYW1lIjoiY29udGVudC1yb290IiwicGFzc2VkIjp0cnVlLCJkZXRhaWwiOiJNZXJrbGUgcm9vdCBvZiA2IHJlc3RvcmVkIGVudHJpZXMgbWF0Y2hlcyB0aGUgc25hcHNob3QgKDM4NDk5YTc4ZjJiM2Y4MGTigKYpIn1dLCJwYXNzZWQiOnRydWUsImVuZ2luZSI6ImJhY2t1cHByb29mLzEuMy4wIn19",
+    "signatures": [
+      {
+        "keyid": "bp:d1b97d4e7d9d4357",
+        "sig": "Cklw+vYmX/tuTtmNoDdIBKwrUFSIGXxqcQn5Ktp2l9plRYL1Ejb20+5UbKp3MLS3tsv0RJ4qC1yLVAIlW7BbAg=="
+      }
+    ]
+  },
+  "ledger": [
+    {
+      "seq": 2,
+      "time": "2026-11-30T12:09:13.704950985Z",
+      "kind": "drill",
+      "subject": "a75e258a807ecda3fee140f3f9887b9c90c3da5a47c63ca2c24d1221d9417aa1",
+      "envelopeDigest": "1317ce4c87afa60c33d18fe1623220c21ce52e77cc3d20f6d5f75f1720dcadc7",
+      "prev": "219c9366a298a505951a44b1154105dfc8fb27f9677a934c72c4bddab0520775",
+      "hash": "6d94c1c5d700c49c7f82945b6633f98014b8ed8c6d4c86b205396a744f137db3"
+    }
+  ],
+  "checkpoint": {
+    "origin": "backupproof-cli@compat-fixtures",
+    "seq": 2,
+    "head": "6d94c1c5d700c49c7f82945b6633f98014b8ed8c6d4c86b205396a744f137db3",
+    "time": "2026-11-30T12:09:13.919521789Z",
+    "keyid": "bp:d1b97d4e7d9d4357",
+    "sig": "YWOV0IBGt5HbqK894AZGzxMBfYl98mmkmIRVG5PanbX/TvF+OLfUkhxhiElM3fzadkAiJs1cP/7qLzbHb+l7DA=="
+  },
+  "keys": [
+    {
+      "name": "cli@compat-fixtures",
+      "keyid": "bp:d1b97d4e7d9d4357",
+      "public": "PdSUjyPtu8fqC4Ce9fcW5dGP+GgQBo2XVlEMfkJuYSw="
+    }
+  ]
+}
