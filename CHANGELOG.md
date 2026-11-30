@@ -8,9 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- **Protect several websites or Docker apps at once.** Under **Protect something**, **Website** and **Docker app or volumes** now let you tick as many as you like; each becomes its own item, named after what it protects, and a WordPress site's database its own item too. Typed website folders can be added one after another.
+- **Protect several websites, Docker apps or databases at once.** Under **Protect something**, **Website**, **Docker app or volumes** and the databases found on a server now let you tick as many as you like; each becomes its own item, named after what it protects, and a WordPress site's database its own item too. Typed website folders can be added one after another.
 - **An item's page says what it protects.** A new **What's protected** section lists its folders and files and what it skips, its Docker app, containers or volumes and what comes with them, or its database, where it is and where its login comes from.
 - **Shorter activity on an item's page.** It shows the latest five runs, with **View more** for the rest.
+- **Lists say what each item backs up.** On **Home** and **Protected**, each item shows its folder, Docker app or database under its name.
+- **Search on Protected.** With more than six items, a search box finds them by name, client, server, storage, folder or status.
+- **Servers list their items.** Each server on **Servers** says which items it backs up.
+- **View more on long lists.** **Alerts** (earlier ones), **Proof history** and **Restore requests** (earlier ones) show the latest ones first, with **View more** for the rest.
 
 ## [1.3.0] - 2026-11-30
 

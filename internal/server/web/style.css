@@ -860,3 +860,8 @@ input[type=time] {
 .request .btns { margin-top: 10px; }
 .path-list.plain { margin: 0; }
 .path-list.plain li { padding: 2px 0; border-bottom: 0; }
+.item-what { font-family: var(--mono); font-size: .8rem; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list-search { margin: 0 0 12px; }
+.list-search input { width: 100%; max-width: 420px; }
+.plain-list { list-style: none; margin: 0; padding: 0; }
+.plain-list li { padding: 1px 0; }

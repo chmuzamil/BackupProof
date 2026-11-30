@@ -1325,6 +1325,7 @@ function itemCard(s, days, removable) {
     h('div', { class: 'item-main' },
       h('div', { class: 'item-title' }, h('a', { href: `#/sources/${src.id}` }, src.name), statusPill(s.status, s.reason)),
       h('div', { class: 'item-sub' }, [s.clientName && !isClient() ? s.clientName : '', k.label, s.agentName ? 'on ' + s.agentName : '', s.repoName ? 'stored in ' + s.repoName : '', src.enabled === false ? 'paused' : ''].filter(Boolean).join(' · ')),
+      whatShort(src.spec) ? h('div', { class: 'item-what', translate: 'no', title: whatShort(src.spec) }, whatShort(src.spec)) : null,
       statusLine(s) ? h('p', { class: 'item-reason' }, statusLine(s)) : null,
       h('div', { class: 'item-facts' },
         h('span', null, h('span', { class: 'fact-l' }, isImp ? 'Last conversion ' : 'Last backup '), lb ? [timeEl(lb.created), lb.passed === false ? h('span', { class: 'fact-bad' }, ' (failed)') : ''] : h('span', { class: 'muted' }, 'not yet')),
@@ -1410,9 +1411,21 @@ async function pageProtected() {
     h('a', { class: 'btn', href: '#/shared' }, 'Shared settings'),
     h('a', { class: 'btn', href: '#/import' }, 'Import old backups'),
     h('a', { class: 'btn primary', href: '#/protect' }, '+ Protect something')) : null;
+  // With many items, a search box narrows the list by name, client, server, storage or what it backs up.
+  const tapes = proofTapes(proofs);
+  const listBox = h('div');
+  const words = (s) => [s.source.name, s.clientName, s.agentName, s.repoName, kindInfo(s.source.spec).label, whatShort(s.source.spec), (STATUS[s.status] || {}).label].join(' ').toLowerCase();
+  const paintList = () => {
+    const q = (S.protectedQ || '').trim().toLowerCase();
+    const shown = q ? sources.filter((s) => q.split(/\s+/).every((w) => words(s).includes(w))) : sources;
+    fill(listBox, shown.length ? itemList(shown, tapes, true) : empty(`Nothing matches “${S.protectedQ.trim()}”.`));
+  };
+  const search = sources.length > 6 || S.protectedQ ? input({ type: 'search', name: 'protected-search', value: S.protectedQ || '', placeholder: 'Search by name, client, server, folder…', 'aria-label': 'Search protected items' }) : null;
+  if (search) search.addEventListener('input', () => { S.protectedQ = search.value; paintList(); });
+  paintList();
   return h('div', null,
     pageHead('Protected', 'Everything BackupProof backs up and restore-tests.', actions),
-    sources.length ? h('section', { class: 'card ledger' }, cardHead(plural(sources.length, 'item'), tapeLegend()), itemList(sources, proofTapes(proofs), true),
+    sources.length ? h('section', { class: 'card ledger' }, cardHead(plural(sources.length, 'item'), tapeLegend()), search ? h('div', { class: 'list-search' }, search) : null, listBox,
       statusLegend())
       : welcomeCard());
 }
@@ -1919,7 +1932,7 @@ async function pageRequests() {
     : 'Ask for a restore from an item’s page with “Ask for a restore…”. An administrator approves it before anything on a server changes.';
   return h('div', null, pageHead('Restore requests', lede),
     h('section', { class: 'card' }, cardHead(`Waiting (${nf(pending.length)})`), pending.length ? h('ul', { class: 'requests' }, pending.map(row)) : empty(isAdmin() ? 'Nothing is waiting for you.' : 'Nothing is waiting.')),
-    earlier.length ? h('section', { class: 'card' }, cardHead('Earlier'), h('ul', { class: 'requests' }, earlier.map(row))) : null);
+    earlier.length ? h('section', { class: 'card' }, cardHead('Earlier'), showMore(earlier, (r) => h('ul', { class: 'requests' }, r.map(row)))) : null);
 }
 
 function declineDlg(q) {
@@ -2084,6 +2097,34 @@ async function pageSource(id) {
       reload();
     }), 'sm')) : null);
   return h('div', null, head, hero, whatCard, appTestOn ? null : appTestOffer(id, reload), recoveryCard(id, st, rec), h('div', { class: 'grid2' }, drillCard, backupCard), copyCard, jobsCard, proofsCard);
+}
+
+// whatShort is one line on what an item backs up, for lists of items.
+function whatShort(sp) {
+  sp = sp || {};
+  const more = (xs) => xs.length ? xs[0] + (xs.length > 1 ? ` and ${xs.length - 1} more` : '') : '';
+  const d = sp.docker || {};
+  if (sp.kind === 'files' || sp.kind === 'sqlite') return more(sp.paths || []);
+  if (sp.kind === 'docker') return d.project ? 'Compose app ' + d.project : (d.containers || []).length ? 'Container ' + more(d.containers) : (d.volumes || []).length ? 'Volumes ' + more(d.volumes) : '';
+  if (DB_NAMES[sp.kind]) {
+    if (sp.wpConfig) return sp.wpConfig.replace(/[\\/]wp-config\.php$/, '');
+    const where = sp.container ? 'in container ' + sp.container : sp.host ? 'on ' + sp.host + (sp.port ? ':' + sp.port : '') : '';
+    return [sp.database, where].filter(Boolean).join(' ');
+  }
+  if (sp.kind === 'command') return sp.command || '';
+  return '';
+}
+
+// showMore shows the first few rows of a long list, and more on each click.
+function showMore(rows, build, first = 10, step = 20) {
+  const box = h('div');
+  const paint = (n) => {
+    const more = rows.length - n;
+    fill(box, build(rows.slice(0, n)),
+      more > 0 ? h('div', { class: 'form-actions start' }, btn(`View more (${Math.min(more, step)} of ${more})`, () => paint(n + step), 'sm')) : null);
+  };
+  paint(first);
+  return box;
 }
 
 // whatProtectedCard says exactly what an item backs up: its folders, its
@@ -2939,7 +2980,7 @@ async function pageProtect() {
   const W = {
     step: agents.length > 1 ? 0 : 1, agentId: (agents.find((a) => a.builtin) || agents[0]).id,
     what: null, folders: [], newFolder: '', excludes: '',
-    sites: [], sitePath: '', siteDb: true, dockerApps: [],
+    sites: [], sitePath: '', siteDb: true, dockerApps: [], dbPicks: [],
     dbVal: null, db: { host: '', port: '', user: '', password: '', database: '', file: '' },
     name: '', nameTouched: false,
     repoId: repos.length === 1 ? repos[0].id : null, addingRepo: repos.length === 0,
@@ -2963,7 +3004,8 @@ async function pageProtect() {
   const siteName = (s) => (s.item && s.item.kind === 'wordpress' ? 'WordPress: ' : 'Website: ') + baseName(s.path);
   const appName = (key) => 'Docker: ' + key.replace(/^c:/, '');
   // howMany: how many items the website or Docker choice makes (not counting databases).
-  const howMany = () => W.what === 'website' ? pickedSites().length : W.what === 'docker' ? (W.dockerApps.length || ((W.dockerVols && W.dockerVols.size) ? 1 : 0)) : 1;
+  const howMany = () => W.what === 'website' ? pickedSites().length : W.what === 'docker' ? (W.dockerApps.length || ((W.dockerVols && W.dockerVols.size) ? 1 : 0)) : W.what === 'database' ? Math.max(1, W.dbPicks.length) : 1;
+  const pickedDbs = () => W.dbPicks.map((v) => (inv().databases || [])[Number(v.split(':')[1])]).filter(Boolean);
   const dbOpt = () => {
     if (!W.dbVal) return null;
     const [src, v] = W.dbVal.split(':');
@@ -2988,6 +3030,7 @@ async function pageProtect() {
     }
     if (W.what === 'system') return 'Server settings: ' + (agent().hostname || agent().name || 'this server');
     if (W.what === 'database') {
+      if (W.dbPicks.length > 1) return '';
       const o = dbOpt();
       if (!o) return '';
       if (o.inv) return o.inv.label;
@@ -3042,6 +3085,15 @@ async function pageProtect() {
       if (!(agent().os || '').startsWith('linux')) throw new Error('Server settings can only be saved on Linux servers.');
       return [{ name, spec: { kind: 'system' } }];
     }
+    if (W.what === 'database' && W.dbPicks.length > 1) {
+      // Several found databases: each is its own item, with its login read for it.
+      return pickedDbs().map((db) => {
+        const n = free(db.label);
+        if (db.container) return { name: n, spec: { kind: db.kind, container: db.container, ...(db.kind === 'postgres' || db.kind === 'mysql' ? { globals: true } : {}) } };
+        if (db.wpConfig) return { name: n, spec: { kind: 'mysql', wpConfig: db.wpConfig } };
+        throw new Error(`“${db.label}” needs its username and password, so protect it on its own.`);
+      });
+    }
     if (W.what === 'database') {
       const o = dbOpt();
       if (!o) throw new Error('Choose a database.');
@@ -3071,7 +3123,7 @@ async function pageProtect() {
     choices(agents.map((a) => ({
       value: a.id, title: agentTitle(a), badge: a.builtin ? 'built in' : null, icon: 'computer',
       desc: [a.online ? 'Online' : 'Offline', osName(a.os), a.builtin ? 'the server running this dashboard' : a.hostname].filter(Boolean).join(' · '),
-    })), { value: W.agentId, label: 'Server', onPick: (v) => { W.agentId = v; W.folders = []; W.sites = []; W.sitePath = ''; W.dockerApps = []; W.dockerVols = null; W.dbVal = null; autoName(); } }),
+    })), { value: W.agentId, label: 'Server', onPick: (v) => { W.agentId = v; W.folders = []; W.sites = []; W.sitePath = ''; W.dockerApps = []; W.dockerVols = null; W.dbVal = null; W.dbPicks = []; autoName(); } }),
     h('p', { class: 'small' }, h('a', { href: '#/agents', onclick: () => { S.openConnect = true; } }, '+ Connect another server')));
 
   const foldersForm = () => {
@@ -3207,10 +3259,16 @@ async function pageProtect() {
         field(o.kind === 'mongodb' ? 'Database name (optional)' : 'Database name', bind(input({ name: 'db-name', code: true }), d, 'database', autoName), o.kind === 'mongodb' ? 'Leave empty to back up all databases.' : 'The name of the database to back up.'))];
     }
     return h('div', null,
-      dbs.length ? [h('p', { class: 'label' }, 'Databases found'), choices(opts, { value: W.dbVal, onPick: pick, label: 'Databases found' })] : h('p', { class: 'hint' }, 'No databases were found automatically. Choose the type below.'),
+      dbs.length ? [h('p', { class: 'label' }, 'Databases found'), h('p', { class: 'hint' }, 'Choose one or more. Each database becomes its own item.'),
+        choices(opts, { multi: true, value: W.dbPicks, label: 'Databases found', onPick: (v) => {
+          W.dbPicks = v;
+          if (v.length === 1) pick(v[0]); else { W.dbVal = null; W.nameTouched = false; autoName(); render(); }
+        } })] : h('p', { class: 'hint' }, 'No databases were found automatically. Choose the type below.'),
       h('p', { class: 'label' }, dbs.length ? 'Or enter one yourself' : 'Type of database'),
-      choices(manual, { value: W.dbVal, onPick: pick, small: true, label: 'Type of database' }),
-      fields);
+      choices(manual, { value: W.dbVal && W.dbVal.startsWith('manual:') ? W.dbVal : null, onPick: (v) => { W.dbPicks = []; pick(v); }, small: true, label: 'Type of database' }),
+      W.dbPicks.length > 1 ? (pickedDbs().some((db) => !db.container && !db.wpConfig)
+        ? h('div', { class: 'banner warn' }, 'Some of these need a username and password. Protect those on their own, so you can type their login.')
+        : h('div', { class: 'banner ok' }, 'No passwords needed: each login is read automatically.')) : fields);
   };
 
   const stepWhat = () => h('div', null,
@@ -3789,7 +3847,16 @@ function limitsBox(a) {
 }
 
 async function pageAgents() {
-  const agents = agentOrder((await api('/agents')) || []);
+  const [agents0, sources] = await Promise.all([api('/agents'), api('/sources').catch(() => [])]);
+  const agents = agentOrder(agents0 || []);
+  // itemsOn lists what a server backs up, linked to each item.
+  const itemsOn = (a) => {
+    const mine = (sources || []).filter((x) => x.agentId === a.id);
+    if (!mine.length) return [h('dt', null, 'Backs up'), h('dd', null, h('span', { class: 'muted' }, 'nothing yet'))];
+    const link = (x) => h('li', null, h('a', { href: `#/sources/${x.id}` }, x.name));
+    return [h('dt', null, 'Backs up'), h('dd', null, mine.length <= 5 ? h('ul', { class: 'plain-list' }, mine.map(link))
+      : details(plural(mine.length, 'item'), h('ul', { class: 'plain-list' }, mine.map(link))))];
+  };
   if (S.openConnect) { S.openConnect = false; if (isAdmin()) setTimeout(() => connectModal(), 0); }
   return h('div', null,
     pageHead('Servers', 'The servers BackupProof backs up and runs restore tests on.', isAdmin() ? btn('+ Connect a server', busy(connectModal, 'Preparing…'), 'primary') : null),
@@ -3800,6 +3867,7 @@ async function pageAgents() {
       h('dl', { class: 'kv' },
         h('dt', null, 'System'), h('dd', null, osName(a.os)),
         h('dt', null, 'Can test databases'), h('dd', null, a.docker ? 'Yes' : 'No (needs Docker)'),
+        a.revoked ? null : itemsOn(a),
         !a.builtin ? [h('dt', null, 'Server name'), h('dd', null, a.hostname || '—')] : null),
       !a.revoked ? limitsBox(a) : null,
       tech(h('dl', { class: 'kv' },
@@ -4478,7 +4546,7 @@ async function pageProofs(m, params) {
       h('div', { class: 'row' }, field('From', fFrom), field('To', fTo)),
       h('div', { class: 'btns' }, reportLink, isClient() ? null : packLink)),
     h('section', { class: 'card' }, cardHead('Recent proofs'),
-      (proofs || []).length ? table(PH, proofs.map((p) => proofRow(p, PH, true))) : empty('No proofs yet. They appear after the first backup.')),
+      (proofs || []).length ? showMore(proofs, (r) => table(PH, r.map((p) => proofRow(p, PH, true))), 20) : empty('No proofs yet. They appear after the first backup.')),
     isClient() ? null : h('section', { class: 'card' }, cardHead('Is the history intact?', btn('Check the history', verify, 'primary sm')),
       h('p', { class: 'muted small' }, 'Each record is chained to the one before it, so any change or deletion is detected.'),
       verifyOut,
@@ -4520,7 +4588,7 @@ async function pageAlerts() {
   return h('div', null,
     pageHead('Alerts', 'Alerts go away by themselves once the problem is fixed, and are sent again each day while they’re open. An unusual backup stays open until you say the change was expected.'),
     h('section', { class: 'card' }, cardHead(`Open (${nf((open || []).length)})`), (open || []).length ? table(H, open.map(row)) : empty('All good — nothing needs your attention.')),
-    h('section', { class: 'card' }, cardHead('Earlier'), history.length ? table(H, history.map(row)) : empty('No earlier alerts.')));
+    h('section', { class: 'card' }, cardHead('Earlier'), history.length ? showMore(history, (r) => table(H, r.map(row))) : empty('No earlier alerts.')));
 }
 
 // -------------------------------------------------------------- settings
