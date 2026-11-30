@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-01
+
 ### Changed
 
 - **Protect several websites, Docker apps or databases at once.** Under **Protect something**, **Website**, **Docker app or volumes** and the databases found on a server now let you tick as many as you like; each becomes its own item, named after what it protects, and a WordPress site's database its own item too. Typed website folders can be added one after another.
