@@ -165,7 +165,7 @@ Requires Go 1.27+ (see `go.mod`). The binary is pure Go, with SQLite via `modern
 ## Getting started
 
 1. **Storage → Add.** Choose a disk, Backblaze B2, Amazon S3, Cloudflare R2, Wasabi, another S3-compatible service, or SFTP. Click **Test connection**, then keep the generated encryption password and download the recovery kit.
-2. **Protect something.** Pick the server, then *what* (suggested folders, websites, WordPress and Docker databases are listed for you), *where*, and *how often*.
+2. **Protect something.** Pick the server, then *what* (suggested folders, websites, WordPress and Docker databases are listed for you; tick several websites, Docker apps or databases and each becomes its own item), *where*, and *how often*. Each item's page then says exactly what it backs up.
 3. Watch the item go from **Not tested yet** to **Restore tested ✓**. The first backup is restore-tested immediately.
 
 ### Standalone CLI (one machine, no server)
@@ -250,7 +250,7 @@ Nearing a limit shows a warning. Passing one raises an alert, closed when it's b
 
 ## Docker apps and volumes
 
-Choose **Protect something → Docker app or volumes**. BackupProof lists your Compose apps, containers started on their own (`docker run`) and named volumes. A backup holds:
+Choose **Protect something → Docker app or volumes**. BackupProof lists your Compose apps, containers started on their own (`docker run`) and named volumes; tick as many apps as you like, and each becomes its own item. A backup holds:
 
 - `docker/volumes/<name>/…`: each volume's files, with owners
 - `docker/mounts/<path>…`: folders and files on the server mounted into the containers (bind mounts such as `./data`), unless you untick **Include folders mounted into the containers**. System paths such as `/proc`, `/tmp` and the Docker socket are never included.
