@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Shared settings.** Under **Protected → Shared settings**, one backup schedule, restore-test schedule, set of copies to keep, second copy and recovery limits can be given to many items at once, or to every item of a client, new ones included. Saving them changes every item that follows them. An item can keep its own value for any of them; the item's page and the shared settings both show these exceptions, and the item's form shows which of its settings come from where. Removing shared settings leaves their items with the values they have.
+- **Restore requests.** Operators, and the people of a client, choose **Ask for a restore…** on an item's page: the same restore page as an administrator's, with an optional note. Administrators are told through the alert channels, see the request on their home page and on **Restore requests**, and approve or decline it; the people who asked hear the answer through their client's own channels. An approved restore runs exactly as asked, checked again as it is when approved. A client's restore can only go to a server that runs that client's own items. Operators and client accounts can now see an item's backups and the files in them to choose what to ask for; downloading stays with administrators.
+
 ## [1.2.0] - 2026-11-30
 
 ### Added

@@ -120,8 +120,19 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/sources/{id}", s.auth("operator", s.handleSaveSource))
 	mux.HandleFunc("DELETE /api/sources/{id}", s.auth("admin", s.handleDeleteSource))
 	mux.HandleFunc("POST /api/sources/{id}/run", s.auth("operator", s.handleRunSource))
-	mux.HandleFunc("GET /api/sources/{id}/restore-points", s.auth("admin", s.handleRestorePoints))
-	mux.HandleFunc("GET /api/sources/{id}/files", s.auth("admin", s.handleBrowseBackup))
+	// Operators and clients' people see restore points and files to ask for a restore.
+	mux.HandleFunc("GET /api/sources/{id}/restore-points", s.auth("operator", s.handleRestorePoints))
+	mux.HandleFunc("GET /api/sources/{id}/files", s.auth("operator", s.handleBrowseBackup))
+	mux.HandleFunc("POST /api/sources/{id}/restore-requests", s.auth("operator", s.handleRequestRestore))
+	mux.HandleFunc("GET /api/restore-requests", s.auth("auditor", s.handleListRequests))
+	mux.HandleFunc("POST /api/restore-requests/{id}/cancel", s.auth("operator", s.handleCancelRequest))
+	mux.HandleFunc("POST /api/restore-requests/{id}/approve", s.auth("admin", s.handleApproveRequest))
+	mux.HandleFunc("POST /api/restore-requests/{id}/decline", s.auth("admin", s.handleDeclineRequest))
+	mux.HandleFunc("GET /api/shared-settings", s.auth("auditor", s.handleListShared))
+	mux.HandleFunc("POST /api/shared-settings", s.auth("admin", s.handleSaveShared))
+	mux.HandleFunc("PUT /api/shared-settings/{id}", s.auth("admin", s.handleSaveShared))
+	mux.HandleFunc("DELETE /api/shared-settings/{id}", s.auth("admin", s.handleDeleteShared))
+	mux.HandleFunc("PUT /api/sources/{id}/shared", s.auth("admin", s.handleSetItemShared))
 	mux.HandleFunc("GET /api/sources/{id}/download", s.auth("admin", s.handleDownloadFiles))
 	mux.HandleFunc("POST /api/sources/{id}/restore", s.auth("admin", s.handleRestore))
 	mux.HandleFunc("POST /api/sources/{id}/restore-db", s.auth("admin", s.handleRestoreDB))
@@ -409,6 +420,9 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	alerts, _ := s.store.ClientAlerts(clientScope(r), true, 50)
 	notices := s.notices()
+	if u := currentUser(r); u != nil && u.Role == "admin" {
+		notices = append(s.requestNotice(), notices...)
+	}
 	if clientScope(r) != nil {
 		notices = nil
 	}
@@ -545,6 +559,7 @@ func (s *Server) handleSaveSource(w http.ResponseWriter, r *http.Request) {
 			src.Spec.Drill.AppTest, autoTest = at, at.Template
 		}
 	}
+	s.itemShared(existing, &src)
 	id, err := s.store.SaveSource(&src, sec)
 	if err != nil {
 		writeErr(w, 400, err)

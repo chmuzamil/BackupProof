@@ -141,23 +141,28 @@ func (s *Store) SetSourceClient(sourceID int64, clientID *int64) error {
 // clientRoutes are the only routes an account limited to a client can use.
 // Each handler checks or filters what it returns by the account's client.
 var clientRoutes = map[string]bool{
-	"GET /api/dashboard":             true,
-	"GET /api/sources":               true,
-	"GET /api/sources/{id}":          true,
-	"GET /api/sources/{id}/recovery": true,
-	"POST /api/sources/{id}/run":     true,
-	"GET /api/jobs":                  true,
-	"GET /api/jobs/{id}":             true,
-	"GET /api/agents":                true,
-	"GET /api/proofs":                true,
-	"GET /api/proofs/{id}":           true,
-	"GET /api/evidence/report":       true,
-	"GET /api/alerts":                true,
-	"GET /api/clients":               true,
-	"POST /api/users/password":       true,
-	"POST /api/2fa/setup":            true,
-	"POST /api/2fa/enable":           true,
-	"POST /api/2fa/disable":          true,
+	"GET /api/dashboard":                      true,
+	"GET /api/sources":                        true,
+	"GET /api/sources/{id}":                   true,
+	"GET /api/sources/{id}/recovery":          true,
+	"POST /api/sources/{id}/run":              true,
+	"GET /api/jobs":                           true,
+	"GET /api/jobs/{id}":                      true,
+	"GET /api/agents":                         true,
+	"GET /api/proofs":                         true,
+	"GET /api/proofs/{id}":                    true,
+	"GET /api/evidence/report":                true,
+	"GET /api/alerts":                         true,
+	"GET /api/clients":                        true,
+	"GET /api/sources/{id}/restore-points":    true,
+	"GET /api/sources/{id}/files":             true,
+	"POST /api/sources/{id}/restore-requests": true,
+	"GET /api/restore-requests":               true,
+	"POST /api/restore-requests/{id}/cancel":  true,
+	"POST /api/users/password":                true,
+	"POST /api/2fa/setup":                     true,
+	"POST /api/2fa/enable":                    true,
+	"POST /api/2fa/disable":                   true,
 }
 
 // clientScope is the client the request's account is limited to, or nil.
@@ -305,6 +310,11 @@ func (s *Server) handleSetClient(w http.ResponseWriter, r *http.Request) {
 		name = fmt.Sprintf("client %q", c.Name)
 	}
 	if err := s.store.SetSourceClient(src.ID, req.ClientID); err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	src.ClientID = req.ClientID
+	if err := s.clientChanged(src); err != nil {
 		writeErr(w, 500, err)
 		return
 	}

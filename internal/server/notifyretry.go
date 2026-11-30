@@ -223,6 +223,7 @@ func (s *Server) failingChannels() []map[string]string {
 type notice struct {
 	Text string `json:"text"`
 	Href string `json:"href,omitempty"`
+	Link string `json:"link,omitempty"` // the link's words (default: Open settings)
 }
 
 func (s *Server) notices() []notice {

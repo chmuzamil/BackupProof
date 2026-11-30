@@ -211,7 +211,7 @@ const canOperate = () => role() === 'admin' || role() === 'operator';
 const isClient = () => !!(S.user && S.user.clientId);
 // canManage: set up and change items, not only run them.
 const canManage = () => canOperate() && !isClient();
-const CLIENT_NAV = ['dashboard', 'protected', 'proofs', 'alerts', 'settings'];
+const CLIENT_NAV = ['dashboard', 'protected', 'requests', 'proofs', 'alerts', 'settings'];
 
 // ------------------------------------------------------------------ icons
 // Simple stroke icons drawn with SVG DOM (no external assets, CSP-safe).
@@ -243,6 +243,7 @@ const ICONS = {
   info: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z', 'M12 11v5', 'M12 8h.01'],
   menu: ['M4 7h16', 'M4 12h16', 'M4 17h16'],
   close: ['M6 6l12 12', 'M18 6L6 18'],
+  undo: ['M9 14L4 9l5-5', 'M4 9h11a5 5 0 0 1 0 10h-3'],
 };
 
 function icon(name, cls = '') {
@@ -1004,6 +1005,7 @@ const EXT = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' },
 const NAV = [
   ['dashboard', 'Home', 'home'],
   ['protected', 'Protected', 'shield'],
+  ['requests', 'Restore requests', 'undo'],
   ['repositories', 'Storage', 'cloud'],
   ['agents', 'Servers', 'computer'],
   ['import', 'Import', 'import'],
@@ -1013,7 +1015,7 @@ const NAV = [
   ['settings', 'Settings', 'sliders'],
 ];
 
-const NAV_ALIAS = { sources: 'protected', protect: 'protected', storage: 'repositories', keys: 'proofs' };
+const NAV_ALIAS = { sources: 'protected', protect: 'protected', shared: 'protected', storage: 'repositories', keys: 'proofs' };
 
 function renderShell() {
   const app = clear(document.getElementById('app'));
@@ -1087,6 +1089,8 @@ const ROUTES = [
   [/^\/sources\/(\d+)\/edit$/, (m) => pageSourceForm(Number(m[1]))],
   [/^\/sources\/(\d+)$/, (m) => pageSource(Number(m[1]))],
   [/^\/sources\/(\d+)\/restore$/, (m) => pageRestore(Number(m[1]))],
+  [/^\/requests$/, pageRequests],
+  [/^\/shared$/, pageShared],
   [/^\/agents$/, pageAgents],
   [/^\/agents\/(\d+)\/recovery-plan$/, (m) => pageRecoveryPlan(Number(m[1]))],
   [/^\/repositories$/, pageRepositories],
@@ -1107,7 +1111,7 @@ function hashParts(hash = location.hash) {
 
 async function route(keepScroll) {
   if (!S.user) return;
-  if (isClient() && !/^\/(dashboard|protected|proofs|alerts|settings|keys|sources\/\d+)$/.test(hashParts().path)) {
+  if (isClient() && !/^\/(dashboard|protected|requests|proofs|alerts|settings|keys|sources\/\d+(\/restore)?)$/.test(hashParts().path)) {
     location.replace('#/dashboard');
     return;
   }
@@ -1392,7 +1396,7 @@ async function pageDashboard() {
     h('ul', null, alerts.slice(0, 5).map((a) => h('li', null, a.message, ' ', h('span', { class: 'small' }, '(', rel(a.created), ')'))))) : null;
 
   const notices = (d.notices || []).length && isAdmin() ? h('div', { class: 'banner warn' },
-    h('ul', null, d.notices.map((n) => h('li', null, n.text, n.href ? [' ', h('a', { href: n.href }, 'Open settings')] : null)))) : null;
+    h('ul', null, d.notices.map((n) => h('li', null, n.text, n.href ? [' ', h('a', { href: n.href }, n.link || 'Open settings')] : null)))) : null;
 
   return h('div', null, head, tiles, banner, notices,
     h('section', { class: 'card ledger' }, cardHead('What’s protected', tapeLegend()), itemList(sources, proofTapes(proofs))));
@@ -1403,6 +1407,7 @@ async function pageProtected() {
   const sources = d.sources || [];
   every(15000, autoRefresh);
   const actions = canManage() ? h('div', { class: 'btns' },
+    h('a', { class: 'btn', href: '#/shared' }, 'Shared settings'),
     h('a', { class: 'btn', href: '#/import' }, 'Import old backups'),
     h('a', { class: 'btn primary', href: '#/protect' }, '+ Protect something')) : null;
   return h('div', null,
@@ -1447,13 +1452,27 @@ function restoreProgress(jobId, what) {
 const yyyymmdd = (d = new Date()) => d.toISOString().slice(0, 10).replaceAll('-', '');
 
 async function pageRestore(id) {
-  if (!isAdmin()) return h('div', { class: 'banner warn' }, 'Only administrators can restore, because a restore can change files on a server.');
+  if (!canOperate()) return h('div', { class: 'banner warn' }, 'Your account can only look, so it can’t ask for a restore. Ask an administrator or operator.');
+  // Everyone else asks, and an administrator approves it.
+  const asking = !isAdmin();
   const [st, rp, agents] = await Promise.all([api(`/sources/${id}`), api(`/sources/${id}/restore-points`), api('/agents')]);
   const src = st.source, points = rp.points || [];
-  document.title = 'Restore ' + src.name + ' · BackupProof';
+  const title = (asking ? 'Ask to restore ' : 'Restore ') + src.name;
+  document.title = title + ' · BackupProof';
   const head = h('div', { class: 'page-head' }, h('div', { class: 'page-title' }, backLink(`#/sources/${id}`, src.name),
-    h('h1', { tabindex: '-1' }, 'Restore ' + src.name),
-    h('p', { class: 'muted lede' }, rp.database ? 'Put the database back, or load a copy next to it.' : 'Get files back: download them, put them back where they were, or restore to a new folder.')));
+    h('h1', { tabindex: '-1' }, title),
+    h('p', { class: 'muted lede' }, asking ? 'Choose what to get back and where. An administrator approves it before anything on a server changes.'
+      : rp.database ? 'Put the database back, or load a copy next to it.' : 'Get files back: download them, put them back where they were, or restore to a new folder.')));
+  const note = asking ? h('textarea', { name: 'request-note', rows: 3, maxlength: 1000, placeholder: 'For example: the shop’s product pages went missing this morning.' }) : null;
+  const noteField = note ? field('Note for the administrator (optional)', note, 'What happened, and anything they should know.') : null;
+  // ask sends the restore as a request instead of starting it.
+  const ask = async (kind, body, out) => {
+    await post(`/sources/${id}/restore-requests`, { ...body, kind, note: note.value.trim() });
+    // Asked once: change the page to ask again.
+    out.parentNode.querySelectorAll('.form-actions .btn').forEach((b) => { b.hidden = true; });
+    fill(out, h('div', { class: 'banner ok', role: 'status' }, h('p', null, 'Asked. An administrator has been told, and the restore starts when they approve it.'),
+      h('div', { class: 'btns' }, h('a', { class: 'btn sm', href: '#/requests' }, 'Follow it on Restore requests'))));
+  };
   if (!points.length) return h('div', null, head, card(null, empty('There is no finished backup of this item yet.')));
 
   const R = { snap: points[0].snapshotId, picks: new Set(), path: '' };
@@ -1535,14 +1554,16 @@ async function pageRestore(id) {
         if (!target.value.trim()) return fieldError(target, 'Enter a name.');
         body.dbTarget = target.value.trim();
       }
+      if (asking) return ask('restore-db', body, out);
       const res = await post(`/sources/${id}/restore-db`, body);
       fill(out, restoreProgress(res.jobId, 'Restoring the database'));
-    }, 'Starting…'), 'primary');
+    }, asking ? 'Asking…' : 'Starting…'), 'primary');
+    if (asking) go.textContent = 'Ask for this restore';
     const dumpLink = () => `/api/sources/${id}/download?` + qs({ snapshot: R.snap, path: rp.dumpPath });
-    const dl = rp.dumpPath ? h('a', { class: 'btn', href: dumpLink(), onclick: (e) => { e.currentTarget.href = dumpLink(); } }, 'Download the backup file') : null;
+    const dl = rp.dumpPath && !asking ? h('a', { class: 'btn', href: dumpLink(), onclick: (e) => { e.currentTarget.href = dumpLink(); } }, 'Download the backup file') : null;
     return h('div', null, head,
       card(whichPick ? '1. Choose a backup or a moment' : '1. Choose a backup', whichPick, pointList, momentBox),
-      card('2. Restore', serverBox, modes, newBox, replaceBox, err, h('div', { class: 'form-actions start' }, go, dl), out));
+      card(asking ? '2. Where to restore it' : '2. Restore', serverBox, modes, newBox, replaceBox, noteField, err, h('div', { class: 'form-actions start' }, go, dl), out));
   }
 
   // ---- files
@@ -1614,16 +1635,19 @@ async function pageRestore(id) {
       body.folder = folder.value.trim();
     } else if (!(await confirmDlg(onto + (isDocker
       ? `Put ${R.picks.size ? 'the chosen volumes and folders' : 'every volume and mounted folder in this backup'} back? Volumes’ current contents are deleted, files with the same names in mounted folders are replaced, and the containers using them restart.`
-      : `Put ${R.picks.size ? plural(R.picks.size, 'selection') : 'everything in this backup'} back where it came from? Files with the same names are replaced.`), isDocker ? 'Put it back' : 'Restore', { title: 'Restore in place?' }))) return;
+      : `Put ${R.picks.size ? plural(R.picks.size, 'selection') : 'everything in this backup'} back where it came from? Files with the same names are replaced.`), asking ? 'Ask for it' : isDocker ? 'Put it back' : 'Restore', { title: 'Restore in place?' }))) return;
+    if (asking) return ask('restore', body, out);
     const res = await post(`/sources/${id}/restore`, body);
     fill(out, restoreProgress(res.jobId, 'Restoring'));
-  }, 'Starting…'), 'primary');
+  }, asking ? 'Asking…' : 'Starting…'), 'primary');
+  if (asking) go.textContent = 'Ask for this restore';
 
   return h('div', null, head,
     card('1. Choose a backup', pointList),
     card('2. Choose files', h('p', { class: 'muted small' }, 'Tick files or folders, or leave everything unticked to restore it all.'), browse),
-    card('3. Get them back', h('div', { class: 'form-actions start' }, dl, h('span', { class: 'muted small' }, 'Downloads your selection through the dashboard.')),
-      h('h3', null, 'Or restore on a server'), serverField, whereChoice, origNote, folderBox, h('div', { class: 'form-actions start' }, go), out));
+    asking ? card('3. Where to restore them', serverField, whereChoice, origNote, folderBox, noteField, h('div', { class: 'form-actions start' }, go), out)
+      : card('3. Get them back', h('div', { class: 'form-actions start' }, dl, h('span', { class: 'muted small' }, 'Downloads your selection through the dashboard.')),
+        h('h3', null, 'Or restore on a server'), serverField, whereChoice, origNote, folderBox, h('div', { class: 'form-actions start' }, go), out));
 }
 
 // ---------------------------------------------------------- item detail
@@ -1701,6 +1725,216 @@ function appTestOffer(id, reload) {
   return box;
 }
 
+// ---------------------------------------------------------- shared settings
+
+const SHARED_KEYS = ['backup', 'drill', 'retention', 'copy', 'proofAge', 'rpo', 'rto'];
+const SHARED_WORDS = { backup: 'backup schedule', drill: 'restore test schedule', retention: 'how long copies are kept', copy: 'second copy', proofAge: 'restore test warning', rpo: 'data-loss limit', rto: 'restore-time limit' };
+const ownWords = (except) => 'Its own: ' + joinWords((except || []).map((k) => SHARED_WORDS[k]));
+
+// sharedPicker shows which shared settings an item follows, and lets an
+// administrator change that and its exceptions.
+function sharedPicker(src, reload) {
+  const box = h('span', null, src.sharedId ? '…' : 'none');
+  api('/shared-settings').then((list) => {
+    list = list || [];
+    const cur = list.find((x) => x.id === src.sharedId);
+    const except = src.sharedExcept || [];
+    fill(box, cur ? [h('a', { href: '#/shared' }, cur.name), except.length ? h('div', { class: 'muted small' }, ownWords(except)) : null] : 'none',
+      isAdmin() && list.length ? [' ', btn('Change', () => sharedDialog(src, list, reload), 'sm quiet')] : null);
+  }).catch(() => fill(box, 'none'));
+  return box;
+}
+
+function sharedDialog(src, list, reload) {
+  const sel = select([['', 'None: the item has its own settings'], ...list.map((x) => [String(x.id), x.name])], src.sharedId ? String(src.sharedId) : '', { name: 'shared' });
+  const boxes = SHARED_KEYS.map((k) => ({ k, ...checkbox(SHARED_WORDS[k][0].toUpperCase() + SHARED_WORDS[k].slice(1), (src.sharedExcept || []).includes(k)) }));
+  const own = h('fieldset', null, h('legend', null, 'Keep this item’s own'), h('p', { class: 'hint' }, 'Ticked settings stay as they are on this item; the rest follow the shared settings.'), boxes.map((b) => b.el));
+  const sync = () => { own.hidden = !sel.value; };
+  sel.addEventListener('change', sync);
+  sync();
+  const err = errBox();
+  const save = btn('Save', busy(async () => {
+    try {
+      await put(`/sources/${src.id}/shared`, { sharedId: sel.value ? Number(sel.value) : null, except: boxes.filter((b) => b.cb.checked).map((b) => b.k) });
+    } catch (ex) { if (ex.status !== 401) showErr(err, ex.message); return; }
+    close();
+    toast(sel.value ? 'Now follows ' + sel.selectedOptions[0].textContent : 'Has its own settings now', 'ok');
+    reload();
+  }, 'Saving…'), 'primary');
+  const close = modal('Shared settings for ' + src.name, h('div', null, field('Follow', sel, 'Its schedule, what it keeps, second copy and limits come from these.'), own, err), [save], { closeLabel: 'Cancel' });
+}
+
+function sharedSummary(x, repos) {
+  const copy = x.copyRepoId ? (repos.find((r) => r.id === x.copyRepoId) || {}).name || 'another storage' : 'none';
+  return h('dl', { class: 'kv' },
+    h('dt', null, 'Backs up'), h('dd', null, cronWords(x.backupCron)),
+    h('dt', null, 'Tests a restore'), h('dd', null, cronWords(x.drillCron)),
+    h('dt', null, 'Keeps'), h('dd', null, retentionWords(x.retention)),
+    h('dt', null, 'Second copy'), h('dd', null, copy),
+    h('dt', null, 'Limits'), h('dd', null, [x.rpoTargetHours ? `lose at most ${plural(x.rpoTargetHours, 'hour')}` : null, x.rtoTargetMinutes ? `restore within ${plural(x.rtoTargetMinutes, 'minute')}` : null].filter(Boolean).join(', ') || 'none'));
+}
+
+async function pageShared(m, params) {
+  const [list, clients, d, repos] = await Promise.all([api('/shared-settings'), api('/clients').catch(() => []), api('/dashboard'), api('/repositories').catch(() => [])]);
+  const sources = (d.sources || []).map((s) => s.source);
+  const editing = params.get('edit');
+  if (isAdmin() && editing) return sharedForm(list.find((x) => String(x.id) === editing), clients || [], sources, repos || []);
+  const head = h('div', { class: 'page-head' }, h('div', { class: 'page-title' }, backLink('#/protected', 'Protected'),
+    h('h1', { tabindex: '-1' }, 'Shared settings'),
+    h('p', { class: 'muted lede' }, 'One schedule, what to keep, second copy and limits for many items, or for every item of a client. An item can keep its own value for any of them.')),
+  isAdmin() ? h('div', { class: 'btns' }, h('a', { class: 'btn primary', href: '#/shared?edit=new' }, '+ New shared settings')) : null);
+  if (!list.length) return h('div', null, head, card(null, empty('No shared settings yet. Each item has its own.', isAdmin() ? h('div', { class: 'form-actions' }, h('a', { class: 'btn primary', href: '#/shared?edit=new' }, 'Make shared settings')) : null)));
+  return h('div', null, head, list.map((x) => {
+    const client = x.clientId ? (clients.find((c) => c.id === x.clientId) || {}).name : '';
+    const IH = ['Item', 'Follows'];
+    return h('section', { class: 'card' }, cardHead(x.name, isAdmin() ? h('div', { class: 'btns' },
+      h('a', { class: 'btn sm', href: `#/shared?edit=${x.id}`, 'aria-label': 'Change ' + x.name }, 'Change'),
+      btn('Remove', busy(async () => {
+        if (!(await confirmDlg(`Remove the shared settings “${x.name}”? Their ${plural(x.items.length, 'item')} keep the values they have now, as their own.`, 'Remove'))) return;
+        await del(`/shared-settings/${x.id}`);
+        toast('Removed', 'ok');
+        reload();
+      }), 'sm danger quiet')) : null),
+    client ? h('p', null, 'Every item of ', h('strong', null, client), ', new ones included.') : null,
+    sharedSummary(x, repos || []),
+    x.items.length ? table(IH, x.items.map((it) => tr([h('a', { href: `#/sources/${it.id}` }, it.name),
+      it.except && it.except.length ? h('span', null, h('span', { class: 'pill warn' }, 'Exception'), ' ', ownWords(it.except)) : 'everything'], IH)))
+      : h('p', { class: 'muted' }, 'No items follow these yet.'));
+  }));
+}
+
+function sharedForm(x, clients, sources, repos) {
+  const isNew = !x;
+  x = x || { name: '', backupCron: '0 2 * * *', drillCron: '0 4 * * 0', retention: { keepDaily: 7, keepWeekly: 4, keepMonthly: 12, keepLastVerified: 1 }, proofMaxAgeHours: 192, items: [] };
+  const ret = x.retention || {};
+  const f = {
+    name: input({ name: 'shared-name', value: x.name, required: true, maxlength: 100 }),
+    client: select([['', 'No client: only the items ticked below'], ...clients.map((c) => [String(c.id), c.name])], x.clientId ? String(x.clientId) : '', { name: 'shared-client' }),
+    backupCron: input({ name: 'backup-schedule', code: true, value: x.backupCron, required: true }),
+    drillCron: input({ name: 'drill-schedule', code: true, value: x.drillCron, required: true }),
+    copy: select([['', 'No second copy'], ...repos.map((r) => [String(r.id), r.name])], x.copyRepoId ? String(x.copyRepoId) : '', { name: 'shared-copy' }),
+    maxAge: input({ name: 'max-age', type: 'number', inputmode: 'numeric', min: 1, value: x.proofMaxAgeHours || 192 }),
+    rpo: input({ name: 'rpo-hours', type: 'number', inputmode: 'numeric', min: 0, value: x.rpoTargetHours || '' }),
+    rto: input({ name: 'rto-minutes', type: 'number', inputmode: 'numeric', min: 0, value: x.rtoTargetMinutes || '' }),
+    keepLast: input({ type: 'number', min: 0, value: ret.keepLast || '', 'aria-label': 'Keep the last' }),
+    keepDaily: input({ type: 'number', min: 0, value: ret.keepDaily || '', 'aria-label': 'Keep daily' }),
+    keepWeekly: input({ type: 'number', min: 0, value: ret.keepWeekly || '', 'aria-label': 'Keep weekly' }),
+    keepMonthly: input({ type: 'number', min: 0, value: ret.keepMonthly || '', 'aria-label': 'Keep monthly' }),
+    keepYearly: input({ type: 'number', min: 0, value: ret.keepYearly || '', 'aria-label': 'Keep yearly' }),
+    keepLastVerified: input({ type: 'number', min: 0, value: ret.keepLastVerified ?? 1, 'aria-label': 'Keep the newest tested' }),
+  };
+  const following = new Set((x.items || []).map((it) => it.id));
+  const picks = sources.filter((s) => !following.has(s.id)).map((s) => ({ id: s.id, clientId: s.clientId, ...checkbox(s.name, false, s.sharedId ? 'Follows other shared settings now' : null) }));
+  const clientNote = h('p', { class: 'hint' });
+  const syncClient = () => {
+    const c = Number(f.client.value);
+    fill(clientNote, c ? 'Every item of this client follows them, and so does each new one. Items with shared settings of their own keep those.' : '');
+    picks.forEach((p) => { p.el.hidden = !!c && p.clientId === c; });
+  };
+  f.client.addEventListener('change', syncClient);
+  syncClient();
+  const err = errBox();
+  const form = h('form', { class: 'form', novalidate: true, onsubmit: busy(async (e) => {
+    e.preventDefault();
+    clearErrors(form);
+    if (!f.name.value.trim()) return fieldError(f.name, 'Give them a name, such as “Agency standard”.');
+    const body = {
+      name: f.name.value.trim(), clientId: f.client.value ? Number(f.client.value) : null,
+      backupCron: f.backupCron.value.trim(), drillCron: f.drillCron.value.trim(),
+      copyRepoId: f.copy.value ? Number(f.copy.value) : null,
+      proofMaxAgeHours: num(f.maxAge.value), rpoTargetHours: num(f.rpo.value), rtoTargetMinutes: num(f.rto.value),
+      retention: { ...ret, keepLast: num(f.keepLast.value), keepDaily: num(f.keepDaily.value), keepWeekly: num(f.keepWeekly.value),
+        keepMonthly: num(f.keepMonthly.value), keepYearly: num(f.keepYearly.value), keepLastVerified: num(f.keepLastVerified.value) },
+      addItems: picks.filter((p) => !p.el.hidden && p.cb.checked).map((p) => p.id),
+    };
+    try {
+      if (isNew) await post('/shared-settings', body); else await put(`/shared-settings/${x.id}`, body);
+    } catch (ex) { if (ex.status !== 401) showErr(err, ex.message); return; }
+    S.dirty = false;
+    toast(isNew ? 'Shared settings made' : 'Saved, and given to every item that follows them', 'ok');
+    location.hash = '#/shared';
+  }, 'Saving…') },
+  h('fieldset', null, h('legend', null, 'Name and who follows them'),
+    h('div', { class: 'row' }, field('Name', f.name, 'For example “Agency standard” or “Nightly, 30 days”.'), field('For a client', f.client)),
+    clientNote,
+    picks.length ? h('div', null, h('p', { class: 'small' }, isNew ? 'These items follow them too:' : 'Add these items as well:'), h('div', { class: 'check-list' }, picks.map((p) => p.el))) : null),
+  h('fieldset', null, h('legend', null, 'How often'),
+    h('div', { class: 'row' },
+      h('div', null, field('Back up', f.backupCron, 'A cron expression, “@every 6h”, or “manual”.'), cronHint(f.backupCron), presets(f.backupCron, BACKUP_PRESETS)),
+      h('div', null, field('Test a restore', f.drillCron, 'When to restore into a safe place and check it.'), cronHint(f.drillCron), presets(f.drillCron, DRILL_PRESETS))),
+    h('div', { class: 'row' }, field('Warn if no passed restore test for (hours)', f.maxAge)),
+    h('div', { class: 'row' }, field('Most data you could lose (hours)', f.rpo, 'Empty means no limit.'), field('Longest a restore may take (minutes)', f.rto, 'Empty means no limit.'))),
+  h('fieldset', null, h('legend', null, 'Keep old copies'),
+    h('div', { class: 'row' }, field('Last', f.keepLast), field('Daily', f.keepDaily), field('Weekly', f.keepWeekly),
+      field('Monthly', f.keepMonthly), field('Yearly', f.keepYearly), field('Newest tested', f.keepLastVerified, 'Copies with a passed restore test that are never removed.')),
+    h('p', { class: 'hint' }, 'Leave all empty to keep everything.')),
+  h('fieldset', null, h('legend', null, 'Second copy'),
+    field('Copy every backup to', f.copy, 'Items whose backups already go to this storage get no second copy from these.')),
+  err,
+  h('div', { class: 'form-actions' }, h('a', { class: 'btn', href: '#/shared' }, 'Cancel'), h('button', { type: 'submit', class: 'btn primary' }, isNew ? 'Make shared settings' : 'Save')));
+  guardDirty(form);
+  return h('div', null, h('div', { class: 'page-head' }, h('div', { class: 'page-title' }, backLink('#/shared', 'Shared settings'),
+    h('h1', { tabindex: '-1' }, isNew ? 'New shared settings' : 'Change ' + x.name),
+    h('p', { class: 'muted lede' }, isNew ? 'Items that follow them get these values; any item can keep its own for some of them.' : `Saving gives these values to the ${plural(x.items.length, 'item')} that follow them, except where an item keeps its own.`))),
+  card(null, form));
+}
+
+// ---------------------------------------------------------- restore requests
+
+const REQUEST_STATE = { pending: ['warn', 'Waiting'], approved: ['ok', 'Approved'], declined: ['bad', 'Declined'], cancelled: ['', 'Cancelled'] };
+
+async function pageRequests() {
+  const list = (await api('/restore-requests')) || [];
+  every(15000, autoRefresh);
+  const mine = (q) => q.username === (S.user && S.user.username);
+  const decide = (q) => isAdmin() && q.state === 'pending' ? h('div', { class: 'btns' },
+    btn('Approve and restore', busy(async () => {
+      if (!(await confirmDlg(h('div', null, h('p', null, `Restore ${q.sourceName} as ${q.username} asked?`), h('p', { class: 'break' }, q.words)), 'Approve and restore', { title: 'Approve the restore?', danger: false }))) return;
+      const r = await post(`/restore-requests/${q.id}/approve`);
+      toast('Approved: the restore is running', 'ok');
+      S.detailJob = { source: q.sourceId, id: r.jobId };
+      location.hash = `#/sources/${q.sourceId}`;
+    }, 'Starting…'), 'sm primary'),
+    btn('Decline', () => declineDlg(q), 'sm')) : null;
+  const cancel = (q) => !isAdmin() && canOperate() && q.state === 'pending' ? btn('Cancel request', busy(async () => {
+    if (!(await confirmDlg('Cancel this restore request?', 'Cancel request', { title: 'Cancel it?' }))) return;
+    await post(`/restore-requests/${q.id}/cancel`);
+    toast('Cancelled', 'ok');
+    reload();
+  }), 'sm') : null;
+  const row = (q) => {
+    const [cls, word] = REQUEST_STATE[q.state] || ['', q.state];
+    return h('li', { class: 'request' },
+      h('div', { class: 'request-head' }, h('a', { href: `#/sources/${q.sourceId}` }, h('strong', null, q.sourceName)), ' ', h('span', { class: 'pill ' + cls }, word)),
+      h('p', { class: 'break' }, q.words),
+      h('p', { class: 'muted small' }, 'Asked by ', mine(q) ? 'you' : q.username, q.clientName ? ` (${q.clientName})` : '', ' ', timeEl(q.created),
+        q.decided && q.state !== 'pending' ? ['. ', word, ' by ', q.decidedBy === (S.user && S.user.username) ? 'you' : q.decidedBy, ' ', timeEl(q.decided)] : '', '.'),
+      q.note ? h('blockquote', { class: 'note break' }, q.note) : null,
+      q.reason ? h('p', { class: 'small break' }, h('strong', null, 'Why it was declined: '), q.reason) : null,
+      q.jobId ? h('p', { class: 'small' }, h('a', { href: `#/sources/${q.sourceId}`, onclick: () => { S.detailJob = { source: q.sourceId, id: q.jobId }; } }, 'See how the restore went')) : null,
+      decide(q), cancel(q));
+  };
+  const pending = list.filter((q) => q.state === 'pending'), earlier = list.filter((q) => q.state !== 'pending');
+  const lede = isAdmin() ? 'Restores your operators and clients asked for. Nothing runs until you approve it, and it runs exactly as asked, checked again first.'
+    : 'Ask for a restore from an item’s page with “Ask for a restore…”. An administrator approves it before anything on a server changes.';
+  return h('div', null, pageHead('Restore requests', lede),
+    h('section', { class: 'card' }, cardHead(`Waiting (${nf(pending.length)})`), pending.length ? h('ul', { class: 'requests' }, pending.map(row)) : empty(isAdmin() ? 'Nothing is waiting for you.' : 'Nothing is waiting.')),
+    earlier.length ? h('section', { class: 'card' }, cardHead('Earlier'), h('ul', { class: 'requests' }, earlier.map(row))) : null);
+}
+
+function declineDlg(q) {
+  const reason = h('textarea', { name: 'decline-reason', rows: 3, maxlength: 1000 });
+  const err = errBox();
+  const go = btn('Decline', busy(async () => {
+    try { await post(`/restore-requests/${q.id}/decline`, { reason: reason.value.trim() }); } catch (ex) { if (ex.status !== 401) showErr(err, ex.message); return; }
+    close();
+    toast('Declined. They’ve been told.', 'ok');
+    reload();
+  }, 'Declining…'), 'danger solid');
+  const close = modal('Decline the restore of ' + q.sourceName, h('div', null, h('p', { class: 'break' }, q.words),
+    field('Why (optional, sent to them)', reason, 'For example: restore it into a new folder instead, so the live site isn’t touched.'), err), [go], { closeLabel: 'Cancel' });
+}
+
 async function pageSource(id) {
   let st, jobs, proofs, repos, rec;
   try {
@@ -1727,9 +1961,9 @@ async function pageSource(id) {
       backLink('#/protected', 'Protected'),
       h('h1', { class: 'with-ico', tabindex: '-1' }, icon(k.icon), h('span', null, src.name)),
       h('p', { class: 'muted lede' }, k.label)),
-    canManage() ? h('div', { class: 'btns' },
-      isAdmin() ? h('a', { class: 'btn primary', href: `#/sources/${id}/restore` }, 'Restore…') : null,
-      h('a', { class: 'btn', href: `#/sources/${id}/edit` }, 'Edit (advanced)'),
+    canOperate() ? h('div', { class: 'btns' },
+      h('a', { class: 'btn primary', href: `#/sources/${id}/restore` }, isAdmin() ? 'Restore…' : 'Ask for a restore…'),
+      canManage() ? h('a', { class: 'btn', href: `#/sources/${id}/edit` }, 'Edit (advanced)') : null,
       isAdmin() ? btn('Remove', busy(() => removeItem(id, src.name, () => { location.hash = '#/protected'; })), 'danger') : null) : null);
 
   const rto = drill ? (drill.rtoMs ?? dp.rtoMs) : null;
@@ -1753,6 +1987,7 @@ async function pageSource(id) {
       h('dt', null, 'Stored in'), h('dd', null, st.repoName || '—'),
       h('dt', null, 'Restore tests run on'), h('dd', null, st.verifierName ? `${st.verifierName} (a different server)` : 'the same server'),
       isClient() ? null : [h('dt', null, 'Client'), h('dd', null, clientPicker(id, src.clientId, st.clientName))],
+      isClient() ? null : [h('dt', null, 'Shared settings'), h('dd', null, sharedPicker(src, reload))],
       src.enabled === false ? [h('dt', null, 'Schedule'), h('dd', null, 'Paused — nothing runs automatically')] : null),
     h('div', { class: 'form-actions start' }, runButtons(id, st.running, after, true, isImp)));
   hero.setAttribute('aria-label', 'Status');
@@ -1802,7 +2037,7 @@ async function pageSource(id) {
 
   const logBox = h('div');
   const JH = ['What', 'Result', 'Started by', 'When', 'Took', ''];
-  const trig = (t) => (t || '').startsWith('manual:') ? 'you (' + t.slice(7) + ')' : t === 'first-backup' ? 'automatically after the first backup' : t === 'schedule' ? 'the schedule' : (t || '').startsWith('offline:') ? 'the schedule, run by the server itself while the dashboard was down' : t || '—';
+  const trig = (t) => (t || '').startsWith('manual:') ? 'you (' + t.slice(7) + ')' : t === 'first-backup' ? 'automatically after the first backup' : t === 'schedule' ? 'the schedule' : (t || '').startsWith('request:') ? 'a restore request from ' + t.slice(8) + ', approved' : (t || '').startsWith('offline:') ? 'the schedule, run by the server itself while the dashboard was down' : t || '—';
   const jobsCard = h('section', { class: 'card' }, cardHead('Activity'),
     (jobs || []).length ? table(JH, jobs.map((j) => tr([
       jobWord(j.kind, isImp), h('div', null, statePill(j.state), j.error ? h('div', { class: 'sub break' }, j.error) : null), trig(j.trigger), timeEl(j.created),
@@ -3665,6 +3900,8 @@ async function pageRecoveryPlan(id) {
 // -------------------------------------------- advanced (technical) form
 
 const KINDS = [['files', 'Folders & files'], ['postgres', 'PostgreSQL'], ['mysql', 'MySQL / MariaDB'], ['mongodb', 'MongoDB'], ['sqlite', 'SQLite file'], ['command', 'Output of a command'], ['system', 'Server settings']];
+function presets(target, lst) { return target.disabled ? null : h('div', { class: 'presets' }, lst.map(([l, v]) => btn(l, () => { target.value = v; target.dispatchEvent(new Event('input')); }, 'sm'))); }
+function cronHint(el) { const s = h('span', { class: 'hint' }); const u = () => { s.textContent = 'Means: ' + cronWords(el.value); }; el.addEventListener('input', u); u(); return s; }
 const BACKUP_PRESETS = [['Every hour', '@hourly'], ['Every 6 hours', '@every 6h'], ['Every night', '0 2 * * *'], ['Every week', '0 3 * * 0']];
 const DRILL_PRESETS = [['Every day', '0 5 * * *'], ['Every week', '0 4 * * 0'], ['Every month', '0 4 1 * *']];
 
@@ -3933,8 +4170,6 @@ async function pageSourceForm(id) {
     testDumps: checkbox('Test database dumps found in the backup (needs Docker)', !dr.skipDumps, 'PostgreSQL dumps inside the backed-up files are loaded into a test database and checked.'),
   };
 
-  const presets = (target, lst) => h('div', { class: 'presets' }, lst.map(([l, v]) => btn(l, () => { target.value = v; target.dispatchEvent(new Event('input')); }, 'sm')));
-  const cronHint = (el) => { const s = h('span', { class: 'hint' }); const u = () => { s.textContent = 'Means: ' + cronWords(el.value); }; el.addEventListener('input', u); u(); return s; };
 
   const assertBox = h('div');
   let assertN = 0;
@@ -3981,6 +4216,18 @@ async function pageSourceForm(id) {
   f.kind.addEventListener('change', renderKind);
 
   const err = errBox();
+  // Settings that come from shared settings are shown here but changed there,
+  // or made the item's own on its page.
+  let sharedNote = null;
+  if (id && src.sharedId) {
+    const ss = ((await api('/shared-settings').catch(() => [])) || []).find((x) => x.id === src.sharedId);
+    const own = src.sharedExcept || [];
+    const lock = { backup: [f.backupCron], drill: [f.drillCron], proofAge: [f.maxAge], rpo: [f.rpo], rto: [f.rto], retention: [f.keepLast, f.keepDaily, f.keepWeekly, f.keepMonthly, f.keepYearly, f.keepLastVerified] };
+    Object.entries(lock).forEach(([k2, els]) => { if (!own.includes(k2)) els.forEach((el) => { el.disabled = true; }); });
+    sharedNote = h('div', { class: 'banner info' }, h('p', null, 'This item follows the shared settings ', ss ? h('a', { href: '#/shared' }, ss.name) : 'set for it',
+      ': its schedules, limits and how long copies are kept come from there. Change them there, or make one the item’s own from its page.',
+      own.length ? ' This item already has its own ' + joinWords(own.map((k2) => SHARED_WORDS[k2])) + '.' : ''));
+  }
   const form = h('form', {
     onsubmit: busy(async (e) => {
       e.preventDefault();
@@ -4059,6 +4306,7 @@ async function pageSourceForm(id) {
     !liveAgents.length ? h('p', { class: 'hint' }, 'No servers connected yet. ', h('a', { href: '#/agents' }, 'Connect one')) : null,
     !(repos || []).length ? h('p', { class: 'hint' }, 'No storage yet. ', isAdmin() ? h('a', { href: '#/storage/new' }, 'Add storage') : 'Ask an administrator to add one.') : null),
   h('fieldset', null, h('legend', null, 'How often'),
+    sharedNote,
     h('div', { class: 'row' },
       h('div', null, field('Back up', f.backupCron, 'A cron expression, “@every 6h”, or “manual”.'), cronHint(f.backupCron), presets(f.backupCron, BACKUP_PRESETS)),
       h('div', null, field('Test a restore', f.drillCron, 'When to restore into a safe place and check it.'), cronHint(f.drillCron), presets(f.drillCron, DRILL_PRESETS))),

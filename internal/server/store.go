@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS sources (
   retention TEXT NOT NULL DEFAULT '{}', proof_max_age_hours INTEGER NOT NULL DEFAULT 192,
   enabled INTEGER NOT NULL DEFAULT 1, next_backup TEXT, next_drill TEXT, created TEXT NOT NULL,
   copy_repo_id INTEGER, rpo_target_hours INTEGER NOT NULL DEFAULT 0, rto_target_minutes INTEGER NOT NULL DEFAULT 0,
-  client_id INTEGER);
+  client_id INTEGER, shared_id INTEGER, shared_except TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
   agent_id INTEGER NOT NULL, state TEXT NOT NULL, trigger TEXT NOT NULL, lease_expires TEXT,
@@ -92,13 +92,15 @@ CREATE TABLE IF NOT EXISTS recovery_drills (
   id INTEGER PRIMARY KEY, agent_id INTEGER NOT NULL, tester_id INTEGER NOT NULL, trigger TEXT NOT NULL,
   created TEXT NOT NULL, finished TEXT, passed INTEGER, total_ms INTEGER, items TEXT NOT NULL, ledger_seq INTEGER);
 CREATE INDEX IF NOT EXISTS recovery_drills_agent ON recovery_drills(agent_id, id);
-` + pitrSchema + tlogSchema
+` + pitrSchema + sharedSchema + requestSchema + tlogSchema
 
 // addedColumns are columns added after 0.9, for databases made before them.
 // Each is added when it's missing; older databases are refused (checkColumns).
 var addedColumns = []struct{ table, column, def string }{
 	{"users", "client_id", "INTEGER"},
 	{"sources", "client_id", "INTEGER"},
+	{"sources", "shared_id", "INTEGER"},
+	{"sources", "shared_except", "TEXT NOT NULL DEFAULT '[]'"},
 }
 
 type Store struct {

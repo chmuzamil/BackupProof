@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/chmuzamil/backupproof/internal/protocol"
 )
@@ -94,6 +95,14 @@ func (s *Server) handleSetCopy(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.store.db.Exec("UPDATE sources SET copy_repo_id=? WHERE id=?", req.RepoID, id); err != nil {
 		writeErr(w, 500, err)
 		return
+	}
+	// Chosen for this item alone: an exception to its shared settings.
+	if src.SharedID != nil && !slices.Contains(src.SharedExcept, "copy") {
+		ex, _ := json.Marshal(append(src.SharedExcept, "copy"))
+		if _, err := s.store.db.Exec("UPDATE sources SET shared_except=? WHERE id=?", string(ex), id); err != nil {
+			writeErr(w, 500, err)
+			return
+		}
 	}
 	s.audit(s.actor(r), "set-copy", fmt.Sprintf("item %q: second copy in %s", src.Name, what))
 	// A new storage has its own first copy to test.

@@ -849,3 +849,12 @@ input[type=time] {
   .sidebar, .topbar, .no-print, .plan .back { display: none !important; }
   .plan .card { break-inside: avoid; box-shadow: none; }
 }
+
+/* Restore requests */
+.requests { list-style: none; margin: 0; padding: 0; }
+.request { padding: 14px 0; border-top: 1px solid var(--border); }
+.request:first-child { border-top: 0; padding-top: 4px; }
+.request p { margin: 6px 0; }
+.request-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.request .note { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--border-strong); background: var(--surface-2); border-radius: 0 6px 6px 0; }
+.request .btns { margin-top: 10px; }

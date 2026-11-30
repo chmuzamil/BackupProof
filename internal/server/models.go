@@ -158,6 +158,11 @@ type Source struct {
 	// ClientID is the client the item belongs to (nil: none). Only
 	// handleSetClient (administrators) changes it; saving leaves it alone.
 	ClientID *int64 `json:"clientId,omitempty"`
+	// SharedID is the shared settings the item follows (nil: none), and
+	// SharedExcept the ones it keeps its own values for. Only shared.go
+	// changes them; saving an item leaves them alone.
+	SharedID     *int64   `json:"sharedId,omitempty"`
+	SharedExcept []string `json:"sharedExcept,omitempty"`
 }
 
 type SourceSecret struct {
@@ -255,15 +260,19 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, src.Name, src.AgentID, src.VerifierID, src
 	return src.ID, err
 }
 
-const sourceCols = "id,name,agent_id,verifier_id,repo_id,spec,backup_cron,drill_cron,retention,proof_max_age_hours,enabled,next_backup,next_drill,created,copy_repo_id,rpo_target_hours,rto_target_minutes,client_id"
+const sourceCols = "id,name,agent_id,verifier_id,repo_id,spec,backup_cron,drill_cron,retention,proof_max_age_hours,enabled,next_backup,next_drill,created,copy_repo_id,rpo_target_hours,rto_target_minutes,client_id,shared_id,shared_except"
 
 func scanSource(row interface{ Scan(...any) error }) (*Source, error) {
 	var src Source
 	var spec, ret string
 	var verifier, copyRepo sql.NullInt64
 	var nb, nd sql.NullString
-	if err := row.Scan(&src.ID, &src.Name, &src.AgentID, &verifier, &src.RepoID, &spec, &src.BackupCron, &src.DrillCron, &ret, &src.ProofMaxAgeHours, &src.Enabled, &nb, &nd, &src.Created, &copyRepo, &src.RPOTargetHours, &src.RTOTargetMinutes, &src.ClientID); err != nil {
+	var except string
+	if err := row.Scan(&src.ID, &src.Name, &src.AgentID, &verifier, &src.RepoID, &spec, &src.BackupCron, &src.DrillCron, &ret, &src.ProofMaxAgeHours, &src.Enabled, &nb, &nd, &src.Created, &copyRepo, &src.RPOTargetHours, &src.RTOTargetMinutes, &src.ClientID, &src.SharedID, &except); err != nil {
 		return nil, err
+	}
+	if src.SharedID != nil {
+		_ = json.Unmarshal([]byte(except), &src.SharedExcept)
 	}
 	if verifier.Valid {
 		src.VerifierID = &verifier.Int64

@@ -289,6 +289,9 @@ func (s *Server) sourceFromPath(w http.ResponseWriter, r *http.Request) *Source 
 		return nil
 	}
 	src, err := s.store.SourceWithSecrets(id)
+	if err == nil && !sees(r, src) {
+		err = errors.New("no such item")
+	}
 	if err != nil {
 		writeErr(w, 404, err)
 		return nil
@@ -440,127 +443,129 @@ func safeName(s string) string {
 
 // --- restore jobs ---------------------------------------------------------------
 
+// restorePlan is a checked restore, ready to start.
+type restorePlan struct {
+	Kind    string // restore or restore-db
+	AgentID int64
+	Server  string
+	Req     protocol.Restore
+	Words   string // what it does, for the activity log and requests
+}
+
+// restoreBody is what the restore page sends.
+type restoreBody struct {
+	protocol.Restore
+	AgentID int64 `json:"agentId"`
+}
+
 func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
-	src := s.sourceFromPath(w, r)
-	if src == nil {
-		return
-	}
-	var req struct {
-		protocol.Restore
-		AgentID int64 `json:"agentId"`
-	}
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, 400, err)
-		return
-	}
-	agentID := src.AgentID
-	if req.AgentID != 0 {
-		agentID = req.AgentID
-	}
-	a, err := s.store.Agent(agentID)
-	if err != nil || a.Revoked {
-		writeErr(w, 400, errors.New("choose a connected server to restore to"))
-		return
-	}
-	req.Folder = strings.TrimSpace(req.Folder)
-	if req.Folder == "" && agentID != src.AgentID {
-		// Putting files back in their original places on a replacement
-		// server: paths only mean the same thing on the same kind of system.
-		if orig, err := s.store.Agent(src.AgentID); err == nil && windowsOS(orig.OS) != windowsOS(a.OS) {
-			writeErr(w, 400, fmt.Errorf("this backup was made on %s and %s runs %s, so its paths don't fit there: restore to a folder instead", osWords(orig.OS), a.Name, osWords(a.OS)))
-			return
-		}
-	}
-	if req.Folder != "" && !isAbsAnyOS(req.Folder) {
-		writeErr(w, 400, errors.New("give the full path of the folder, such as /root/restored or C:\\Restored"))
-		return
-	}
-	if _, err := s.attestedRoot(src.ID, req.SnapshotID); err != nil {
-		writeErr(w, 400, err)
-		return
-	}
-	for i, p := range req.Paths {
-		req.Paths[i] = strings.Trim(snapshot.CleanPath(p), "/")
-	}
-	req.DBTarget, req.DBReplace = "", false
-	req.DBContainer, req.DBHost, req.DBPort = "", "", 0
-	if req.Folder != "" || src.Spec.Kind != "docker" {
-		req.Rebuild = false
-	}
-	id, err := s.store.EnqueueJobParams("restore", src.ID, agentID, "manual", req.Restore)
-	if err != nil {
-		writeErr(w, 409, err)
-		return
-	}
-	where := "the original location"
-	if req.Folder != "" {
-		where = req.Folder
-	}
-	s.audit(s.actor(r), "restore", fmt.Sprintf("item %q, backup %s → %s on %q (%s), job #%d",
-		src.Name, short(req.SnapshotID), where, a.Name, pathsWords(req.Paths), id))
-	s.wake(agentID)
-	writeJSON(w, 200, map[string]any{"jobId": id})
+	s.restoreNow(w, r, "restore")
 }
 
 func (s *Server) handleRestoreDB(w http.ResponseWriter, r *http.Request) {
+	s.restoreNow(w, r, "restore-db")
+}
+
+func (s *Server) restoreNow(w http.ResponseWriter, r *http.Request, kind string) {
 	src := s.sourceFromPath(w, r)
 	if src == nil {
 		return
 	}
-	var body struct {
-		protocol.Restore
-		AgentID int64 `json:"agentId"`
-	}
+	var body restoreBody
 	if err := readJSON(r, &body); err != nil {
 		writeErr(w, 400, err)
 		return
 	}
-	req := body.Restore
+	p, err := s.planRestore(src, kind, body)
+	if err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	id, err := s.startRestore(src, p, "manual", s.actor(r))
+	if err != nil {
+		writeErr(w, 409, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"jobId": id})
+}
+
+// planRestore checks a restore of src and works out what it does.
+func (s *Server) planRestore(src *Source, kind string, body restoreBody) (*restorePlan, error) {
 	agentID := src.AgentID
 	if body.AgentID != 0 {
 		agentID = body.AgentID
 	}
 	a, err := s.store.Agent(agentID)
 	if err != nil || a.Revoked {
-		writeErr(w, 400, errors.New("choose a connected server to restore to"))
-		return
+		return nil, errors.New("choose a connected server to restore to")
 	}
-	if err := checkDBPlace(&req, src.Spec, agentID != src.AgentID); err != nil {
-		writeErr(w, 400, err)
-		return
+	if kind == "restore-db" {
+		return s.planRestoreDB(src, a, body.Restore)
+	}
+	if kind != "restore" {
+		return nil, errors.New("unknown kind of restore")
+	}
+	req := body.Restore
+	req.Folder = strings.TrimSpace(req.Folder)
+	if req.Folder == "" && agentID != src.AgentID {
+		// Putting files back in their original places on a replacement
+		// server: paths only mean the same thing on the same kind of system.
+		if orig, err := s.store.Agent(src.AgentID); err == nil && windowsOS(orig.OS) != windowsOS(a.OS) {
+			return nil, fmt.Errorf("this backup was made on %s and %s runs %s, so its paths don't fit there: restore to a folder instead", osWords(orig.OS), a.Name, osWords(a.OS))
+		}
+	}
+	if req.Folder != "" && !isAbsAnyOS(req.Folder) {
+		return nil, errors.New("give the full path of the folder, such as /root/restored or C:\\Restored")
+	}
+	if _, err := s.attestedRoot(src.ID, req.SnapshotID); err != nil {
+		return nil, err
+	}
+	for i, p := range req.Paths {
+		req.Paths[i] = strings.Trim(snapshot.CleanPath(p), "/")
+	}
+	req.DBTarget, req.DBReplace = "", false
+	req.DBContainer, req.DBHost, req.DBPort = "", "", 0
+	req.PointInTime = ""
+	if req.Folder != "" || src.Spec.Kind != "docker" {
+		req.Rebuild = false
+	}
+	where := "the original location"
+	if req.Folder != "" {
+		where = req.Folder
+	}
+	words := fmt.Sprintf("backup %s → %s on %q (%s)", short(req.SnapshotID), where, a.Name, pathsWords(req.Paths))
+	if req.Rebuild {
+		words += ", app set up too"
+	}
+	return &restorePlan{Kind: "restore", AgentID: agentID, Server: a.Name, Req: req, Words: words}, nil
+}
+
+func (s *Server) planRestoreDB(src *Source, a *Agent, req protocol.Restore) (*restorePlan, error) {
+	if err := checkDBPlace(&req, src.Spec, a.ID != src.AgentID); err != nil {
+		return nil, err
 	}
 	if _, err := source.DumpPath(src.Spec); err != nil {
-		writeErr(w, 400, err)
-		return
+		return nil, err
 	}
 	if req.PointInTime != "" {
 		if err := s.checkPointInTime(src, &req); err != nil {
-			writeErr(w, 400, err)
-			return
+			return nil, err
 		}
 	}
 	if _, err := s.attestedRoot(src.ID, req.SnapshotID); err != nil {
-		writeErr(w, 400, err)
-		return
+		return nil, err
 	}
 	req.DBTarget = strings.TrimSpace(req.DBTarget)
 	if !req.DBReplace {
 		if src.Spec.Kind == "sqlite" {
 			if !isAbsAnyOS(req.DBTarget) {
-				writeErr(w, 400, errors.New("give the full path for the restored database file"))
-				return
+				return nil, errors.New("give the full path for the restored database file")
 			}
 		} else if !source.ValidDatabaseName(req.DBTarget) {
-			writeErr(w, 400, errors.New("the new database name may only use letters, digits, _ and -"))
-			return
+			return nil, errors.New("the new database name may only use letters, digits, _ and -")
 		}
 	}
-	req.Paths, req.Folder = nil, ""
-	id, err := s.store.EnqueueJobParams("restore-db", src.ID, agentID, "manual", req)
-	if err != nil {
-		writeErr(w, 409, err)
-		return
-	}
+	req.Paths, req.Folder, req.Rebuild = nil, "", false
 	into := "a new database " + req.DBTarget
 	if req.DBReplace {
 		into = "the original database (replacing it)"
@@ -574,9 +579,18 @@ func (s *Server) handleRestoreDB(w http.ResponseWriter, r *http.Request) {
 	if req.PointInTime != "" {
 		what = "as it was at " + req.PointInTime + " (backup " + short(req.SnapshotID) + " and its change log)"
 	}
-	s.audit(s.actor(r), "restore-db", fmt.Sprintf("item %q, %s → %s on %q, job #%d", src.Name, what, into, a.Name, id))
-	s.wake(agentID)
-	writeJSON(w, 200, map[string]any{"jobId": id})
+	return &restorePlan{Kind: "restore-db", AgentID: a.ID, Server: a.Name, Req: req, Words: fmt.Sprintf("%s → %s on %q", what, into, a.Name)}, nil
+}
+
+// startRestore queues a checked restore and records who started it.
+func (s *Server) startRestore(src *Source, p *restorePlan, trigger, actor string) (int64, error) {
+	id, err := s.store.EnqueueJobParams(p.Kind, src.ID, p.AgentID, trigger, p.Req)
+	if err != nil {
+		return 0, err
+	}
+	s.audit(actor, p.Kind, fmt.Sprintf("item %q, %s, job #%d", src.Name, p.Words, id))
+	s.wake(p.AgentID)
+	return id, nil
 }
 
 // restoreLease fills in a restore job's parameters, re-checking the backup.
