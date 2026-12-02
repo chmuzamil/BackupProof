@@ -129,7 +129,7 @@ jobs:
       # Shows which commit and workflow run built each file:
       # gh attestation verify FILE -R chmuzamil/BackupProof
       - name: build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/backupproof-*
